@@ -1,14 +1,19 @@
 package com.zedisland.proto.media
 
 import android.service.notification.NotificationListenerService
+import android.service.notification.StatusBarNotification
+import com.zedisland.proto.messages.MessageSource
 
 /**
- * Exists so Android grants notification access, which MediaSessionManager.getActiveSessions
- * requires. Notification previews (NX-035) will be added here; content is processed locally only.
+ * Grants notification access (needed for MediaSessionManager.getActiveSessions) and feeds message
+ * previews. Content is processed locally and never stored or uploaded.
  */
 class ZedNotificationListener : NotificationListenerService() {
     override fun onListenerConnected() { connected = true; listeners.forEach { it() } }
     override fun onListenerDisconnected() { connected = false }
+
+    override fun onNotificationPosted(sbn: StatusBarNotification) { MessageSource.onPosted(applicationContext, this, sbn) }
+    override fun onNotificationRemoved(sbn: StatusBarNotification) { MessageSource.onRemoved(sbn) }
 
     companion object {
         @Volatile var connected = false

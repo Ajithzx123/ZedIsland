@@ -16,6 +16,8 @@ import com.zedisland.proto.calib.Calibration
 import com.zedisland.proto.calib.CalibrationStore
 import com.zedisland.proto.media.MediaInfo
 import com.zedisland.proto.media.MediaSource
+import com.zedisland.proto.messages.MessageInfo
+import com.zedisland.proto.messages.MessageSource
 import com.zedisland.proto.power.BatteryInfo
 import com.zedisland.proto.power.BatterySource
 import kotlin.math.abs
@@ -53,7 +55,8 @@ class IslandController(
     private var compactAnimator: ValueAnimator? = null
 
     // Transient notices (charging): shown over the idle circle / music pill for a few seconds.
-    data class Notice(val kind: BatterySource.Event, val battery: BatteryInfo, val startedAt: Long)
+    /** One transient notice: either a charging event or a message preview. */
+    data class Notice(val kind: BatterySource.Event?, val battery: BatteryInfo?, val message: MessageInfo?, val startedAt: Long)
     private var k = 0f // 0 = no notice, 1 = notice pill fully shown
     private var notice: Notice? = null
     private var noticeAnimator: ValueAnimator? = null
@@ -130,12 +133,14 @@ class IslandController(
         mediaSource.start()
         settings.sp.registerOnSharedPreferenceChangeListener(settingsListener)
         batterySource.start()
+        MessageSource.sink = { m -> view?.post { showMessage(m) } }
 
     }
 
     fun detach() {
         mediaSource.stop()
         batterySource.stop()
+        MessageSource.sink = null
         settings.sp.unregisterOnSharedPreferenceChangeListener(settingsListener)
         view?.removeCallbacks(longPress)
         ringAnimator?.cancel(); levelAnimator?.cancel()
@@ -158,9 +163,18 @@ class IslandController(
             if (expanded && drag == Drag.NONE) { Log.i(TAG, "outside touch: collapse"); setExpanded(false) }
             return true
         }
-        // A visible notice (charging) is dismissed by any tap or swipe on it.
+        // A visible notice: a tap on a message opens its app; any other tap or any swipe dismisses it.
         if (notice != null && !expanded) {
-            if (e.actionMasked == MotionEvent.ACTION_UP) { Log.i(TAG, "notice dismissed by touch"); hideNotice() }
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY }
+                MotionEvent.ACTION_UP -> {
+                    val moved = kotlin.math.abs(e.rawX - downX) > slop || kotlin.math.abs(e.rawY - downY) > slop
+                    val msg = notice?.message
+                    if (msg != null && !moved) { Log.i(TAG, "message tapped: open app"); openMessage(msg) }
+                    else Log.i(TAG, "notice dismissed by ${if (moved) "swipe" else "tap"}")
+                    hideNotice()
+                }
+            }
             return true
         }
         // Raw coordinates: the window resizes while dragging, so window-local ones would jump.
@@ -315,11 +329,36 @@ class IslandController(
     private fun showNotice(kind: BatterySource.Event, info: BatteryInfo) {
         if (expanded || view == null) return // don't interrupt the open player
         if (settings.chargingRing == IslandSettings.ChargingRing.OFF) return
-        notice = Notice(kind, info, android.os.SystemClock.uptimeMillis())
+        if (notice?.message != null) return // a message being read is not replaced by a charging event
+        notice = Notice(kind, info, null, android.os.SystemClock.uptimeMillis())
         view?.notice = notice
         animateNotice(1f)
         view?.removeCallbacks(hideNoticeRunnable)
         view?.postDelayed(hideNoticeRunnable, NOTICE_MS)
+    }
+
+    /** New message: shown for a few seconds; a newer one replaces it; never interrupts the open player. */
+    private fun showMessage(m: MessageInfo) {
+        if (expanded || view == null) return
+        Log.i(TAG, "message notice shown pkg=${m.packageName}")
+        notice = Notice(null, null, m, android.os.SystemClock.uptimeMillis())
+        view?.notice = notice
+        if (k < 1f) animateNotice(1f) else apply()
+        view?.removeCallbacks(hideNoticeRunnable)
+        view?.postDelayed(hideNoticeRunnable, MESSAGE_MS)
+    }
+
+    private fun openMessage(m: MessageInfo) {
+        val pi = m.openIntent ?: ctx.packageManager.getLaunchIntentForPackage(m.packageName)?.let {
+            android.app.PendingIntent.getActivity(ctx, 0, it.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK), android.app.PendingIntent.FLAG_IMMUTABLE)
+        } ?: return
+        runCatching {
+            if (android.os.Build.VERSION.SDK_INT >= 34) {
+                val o = android.app.ActivityOptions.makeBasic()
+                    .setPendingIntentBackgroundActivityStartMode(android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
+                pi.send(ctx, 0, null, null, null, null, o.toBundle())
+            } else pi.send()
+        }.onFailure { Log.w(TAG, "open message failed: ${it.javaClass.simpleName}") }
     }
 
     private fun hideNotice() {
@@ -405,7 +444,19 @@ class IslandController(
             IslandView.Side.LEFT -> RectF(idle.left - 172 * d, hole.cy - ph / 2, idle.right, hole.cy + ph / 2)
             IslandView.Side.CENTER -> RectF(idle.left - 100 * d, hole.cy - ph / 2, idle.right + 100 * d, hole.cy + ph / 2)
         }.apply { offset(when { left < 0 -> -left; right > sw -> sw - right; else -> 0f }, 0f) }
-        val collapsed = lerpRect(lerpRect(idle, compact, c), noticeRect, k)
+        // Message preview: a taller card with avatar + two lines of text, away from the camera.
+        val msgNotice = notice?.message
+        val shownNoticeRect = if (msgNotice != null) {
+            val cardW = minOf(sw - 2 * 8 * d, 340 * d)
+            val cardH = if (side == IslandView.Side.CENTER) idle.height() + 52 * d else maxOf(idle.height(), 58 * d)
+            val left = when (side) {
+                IslandView.Side.RIGHT -> idle.left
+                IslandView.Side.LEFT -> idle.right - cardW
+                IslandView.Side.CENTER -> hole.cx - cardW / 2
+            }.coerceIn(8 * d, sw - 8 * d - cardW)
+            RectF(left, idle.top, left + cardW, idle.top + cardH)
+        } else noticeRect
+        val collapsed = lerpRect(lerpRect(idle, compact, c), shownNoticeRect, k)
 
         // Expanded card: as wide as allowed, centred on the camera, clamped on-screen.
         val margin = 8 * d
@@ -476,5 +527,6 @@ class IslandController(
         const val TAG = "ZedIsland"
         const val AUTO_COLLAPSE_MS = 6000L
         const val NOTICE_MS = 3500L
+        const val MESSAGE_MS = 5000L
     }
 }

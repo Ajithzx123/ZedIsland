@@ -150,3 +150,14 @@ Note: one adb test swipe landed on YouTube underneath and opened a Play Store pa
 ### Charging ring animation
 - Every show/hide animates: sweep in from empty to the level with a spring and fade (900 ms), wind out to empty and fade (450 ms). Triggers verified on device: long-press hide/show, unplug, plug-in. Level changes glide between values (600 ms spring) instead of jumping (60% → 85% verified).
 - Animations run only during transitions; nothing is drawn per frame in between. Screen recording is unavailable over adb on ColorOS, so verified with burst screenshots (second row showed the spring overshoot past the level and settle).
+
+## Round 9: Message previews (Realme, enhanced mode)
+
+- **Decision:** user chose message previews over the recommended ongoing-activities-first plan. Caveat recorded: the system still shows its own heads-up banner, so previews duplicate it; the island cannot suppress system banners.
+- **Source:** `NotificationListener.onNotificationPosted` → `MessageSource` → island. Text is held in memory only while shown; it is never logged (logs carry the package name only), stored or uploaded. Verified: the island's log tag contains no message text.
+- **Filter (`MessageFilter`, 17 unit tests):** skips own app, blocked apps, secret-visibility, ongoing/foreground-service, group summaries, media style, categories handled elsewhere (call, alarm, progress, transport, navigation, …), silent importance (min/low), and empty content. Chats use the newest message; groups show "Sender: text". Identical re-posts are ignored.
+- **UI:** card grows from the camera (away from it): sender photo with a small app badge (or the app icon), bold title, one-line preview with ellipsis. 5 s, then it shrinks back. A newer message replaces it; it never interrupts the open player; charging events don't replace a message.
+- **Interactions (verified):** tap opens the notification's app via its PendingIntent (background-launch allowed on Android 14+); swipe dismisses; auto-hide after 5 s.
+- **Controls (verified):** global On/Off, per-app block list (apps appear after they first post). A blocked app or Off shows nothing.
+- **Not built:** reply/action buttons, grouping several messages, lock-screen handling, an allow-list-only mode.
+- **Tested with** `cmd notification post` (package "Shell"); real WhatsApp/Telegram sender photos are untested.

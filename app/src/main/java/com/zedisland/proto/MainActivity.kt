@@ -16,6 +16,7 @@ import android.view.WindowManager
 import com.zedisland.proto.calib.Action
 import com.zedisland.proto.calib.Calibration
 import com.zedisland.proto.calib.CalibrationStore
+import com.zedisland.proto.messages.MessageSettings
 
 /** Spike control panel: permissions, start/stop, and camera-hole calibration. */
 class MainActivity : Activity() {
@@ -46,6 +47,13 @@ class MainActivity : Activity() {
                     b.text = "Charging ring: ${st.chargingRing.label}"
                 }
             })
+            addView(btn("Message previews: ${if (MessageSettings(this@MainActivity).enabled) "On" else "Off"}") {}.also { b ->
+                b.setOnClickListener {
+                    val st = MessageSettings(this@MainActivity); st.enabled = !st.enabled
+                    b.text = "Message previews: ${if (st.enabled) "On" else "Off"}"
+                }
+            })
+            addView(btn("Message previews: choose apps") { startActivity(Intent(this@MainActivity, AppFilterActivity::class.java)) })
             addView(btn("Check alignment") { startActivity(Intent(this@MainActivity, CalibrationActivity::class.java)) })
             addView(btn("Clear my calibration") { CalibrationStore(this@MainActivity).apply { local = null; acceptedKey = null } })
             addView(row(btn("Test kill switch: disable Realme profile") { writeRemote(true) },

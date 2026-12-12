@@ -148,8 +148,10 @@ class IslandView(context: Context, private val onTouch: (MotionEvent) -> Boolean
     private val ringRect = RectF()
 
     private fun drawNotice(c: Canvas, n: IslandController.Notice, alpha: Float) {
+        n.message?.let { drawMessage(c, it, alpha); return }
+        val battery = n.battery ?: return
         val a = (255 * alpha).toInt()
-        val level = n.battery.levelPct.coerceIn(0, 100)
+        val level = battery.levelPct.coerceIn(0, 100)
         val color = levelColor(level)
         // Ring fills from empty to the level with a spring over ~0.9 s, then drawing stops.
         val elapsed = (SystemClock.uptimeMillis() - n.startedAt) / 900f
@@ -174,6 +176,43 @@ class IslandView(context: Context, private val onTouch: (MotionEvent) -> Boolean
         if (side != Side.LEFT) c.drawText(label, labelStart + boltW + 5 * dp, baseline, clockPaint)
         c.drawText(pct, pctRight - pctPaint.measureText(pct), cy - (pctPaint.descent() + pctPaint.ascent()) / 2, pctPaint)
         if (elapsed < 1f) postInvalidateOnAnimation()
+    }
+
+    // ---- message preview: [avatar + app badge]  Title / one-line text, beside (or below) the camera ----
+
+    private val msgTitle = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 14 * dp; isFakeBoldText = true }
+    private val msgText = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFB0B0B5.toInt(); textSize = 13 * dp }
+    private val badgeRing = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK }
+    private val rect = RectF()
+
+    private fun drawMessage(c: Canvas, m: com.zedisland.proto.messages.MessageInfo, alpha: Float) {
+        val a = (255 * alpha).toInt()
+        val pad = 14 * dp
+        val avatarS = 36 * dp
+        // Content row: beside the camera when it sits at a side, below it when it is centred.
+        val rowLeft: Float; val rowRight: Float; val cy: Float
+        when (side) {
+            Side.RIGHT -> { rowLeft = hole.right + 10 * dp; rowRight = shape.right - pad; cy = shape.centerY() }
+            Side.LEFT -> { rowLeft = shape.left + pad; rowRight = hole.left - 10 * dp; cy = shape.centerY() }
+            Side.CENTER -> { rowLeft = shape.left + pad; rowRight = shape.right - pad; cy = (hole.bottom + shape.bottom) / 2f }
+        }
+        // Avatar: sender photo with a small app badge, or just the app icon.
+        rect.set(rowLeft, cy - avatarS / 2, rowLeft + avatarS, cy + avatarS / 2)
+        if (m.avatar != null) {
+            drawArt(c, m.avatar, rect, avatarS / 2, alpha)
+            val bs = 16 * dp
+            val bx = rect.right - bs * 0.75f; val by = rect.bottom - bs * 0.75f
+            c.drawCircle(bx + bs / 2, by + bs / 2, bs / 2 + 1.5f * dp, badgeRing.apply { this.alpha = a })
+            drawArt(c, m.appIcon, RectF(bx, by, bx + bs, by + bs), bs / 2, alpha)
+        } else drawArt(c, m.appIcon, rect, 9 * dp, alpha)
+
+        val tx = rect.right + 10 * dp
+        val tw = (rowRight - tx).coerceAtLeast(0f)
+        msgTitle.alpha = a; msgText.alpha = a
+        val title = m.title.ifBlank { m.appName }
+        c.drawText(TextUtils.ellipsize(title, msgTitle, tw, TextUtils.TruncateAt.END).toString(), tx, cy - 3 * dp, msgTitle)
+        val body = m.text.ifBlank { m.appName }
+        c.drawText(TextUtils.ellipsize(body, msgText, tw, TextUtils.TruncateAt.END).toString(), tx, cy + 15 * dp, msgText)
     }
 
     private fun levelColor(level: Int) = if (level < 20) 0xFFFF453A.toInt() else 0xFF30D158.toInt()
