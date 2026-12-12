@@ -122,3 +122,14 @@ Realme profile `realme_rmx2170_v1`: status **experimental**, 1 sample. Correctio
 | Pull down on island to open | **Removed.** A downward swipe from the top edge is the system notification-shade gesture; the system cancelled our touch stream |
 
 Note: one adb test swipe landed on YouTube underneath and opened a Play Store page; it was closed with Back, and nothing was installed.
+
+## Round 7: Playback time in the pill and ad detection (Realme, YouTube)
+
+- **Pill time:** music shows time played and counts up; ads show time left and count down; live streams show LIVE. Verified 1:19 → 1:23. (An earlier version showed the wall clock; replaced at the user's request.)
+- **How YouTube reports ads** (captured 25+ videos and 3 ads):
+  - During an ad the media session keeps the *upcoming video's title*.
+  - It swaps in the ad's duration (37 s pre-roll, 172 s mid-roll).
+  - It **drops `ACTION_SEEK_TO`** (actions 0x20a7/0x20b7 vs 0x21a7/0x21b7). Every normal video allowed seeking.
+- **AdDetector rules:** text markers ("Advertisement", "Sponsored", "Ad"), Spotify `:ad:` media ids, and YouTube "seeking disabled + known duration" (live streams have no duration). The first YouTube rule also required ≤ 90 s and missed the 172 s ad; the limit was removed. 15 unit tests, including the captured cases.
+- **UI during an ad:** pill shows a yellow AD badge and the countdown (2:38 verified); the player shows "AD Advertisement" with "Up next: <video title>".
+- **Unverified:** Spotify / YouTube Music / other players' ad signals (rules are from public patterns, not captured here).

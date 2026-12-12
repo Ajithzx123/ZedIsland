@@ -24,6 +24,8 @@ data class MediaInfo(
     val speed: Float,
     val durationMs: Long,
     val packageName: String,
+    val isAd: Boolean = false,
+    val adReason: String? = null,
 ) {
     fun currentPositionMs(): Long {
         if (!playing) return positionMs
@@ -45,6 +47,7 @@ class MediaSource(private val ctx: Context, private val onChange: (MediaInfo?) -
     /** Every active session is watched, so a stopped session that starts playing is noticed. */
     private val watched = mutableMapOf<android.media.session.MediaSession.Token, MediaController>()
     private var started = false
+    private var lastSignals: String? = null
     var status = "not started"; private set
 
     private val sessionsListener = MediaSessionManager.OnActiveSessionsChangedListener { list -> pick(list.orEmpty()) }
@@ -107,9 +110,22 @@ class MediaSource(private val ctx: Context, private val onChange: (MediaInfo?) -
         val art = md.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
             ?: md.getBitmap(MediaMetadata.METADATA_KEY_ART) ?: md.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
             ?: appIcon(c.packageName)
-        onChange(MediaInfo(title, artist, art, st!!.state == PlaybackState.STATE_PLAYING, st.position,
+        val duration = md.getLong(MediaMetadata.METADATA_KEY_DURATION)
+        val signals = AdDetector.Signals(
+            packageName = c.packageName, title = title, artist = artist,
+            album = md.getString(MediaMetadata.METADATA_KEY_ALBUM) ?: "",
+            mediaId = md.getString(MediaMetadata.METADATA_KEY_MEDIA_ID) ?: "",
+            durationMs = duration,
+            canSeek = st!!.actions and PlaybackState.ACTION_SEEK_TO != 0L,
+            canSkipNext = st.actions and PlaybackState.ACTION_SKIP_TO_NEXT != 0L,
+        )
+        val verdict = AdDetector.detect(signals)
+        // Raw signals are logged on change so ad rules can be tuned per player from real sessions.
+        val sig = "$signals state=${st.state} actions=0x${st.actions.toString(16)} keys=${md.keySet().sorted()}"
+        if (sig != lastSignals) { lastSignals = sig; Log.i(TAG, "media signals: $sig -> ad=${verdict.isAd} ${verdict.reason ?: ""}") }
+        onChange(MediaInfo(title, artist, art, st.state == PlaybackState.STATE_PLAYING, st.position,
             st.lastPositionUpdateTime, st.playbackSpeed.takeIf { it > 0f } ?: 1f,
-            md.getLong(MediaMetadata.METADATA_KEY_DURATION), c.packageName))
+            duration, c.packageName, verdict.isAd, verdict.reason))
     }
 
     private val iconCache = mutableMapOf<String, Bitmap?>()

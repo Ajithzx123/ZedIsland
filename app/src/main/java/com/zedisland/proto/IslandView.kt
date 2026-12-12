@@ -73,18 +73,64 @@ class IslandView(context: Context, private val onTouch: (MotionEvent) -> Boolean
         }
     }
 
-    // ---- compact pill: just the equalizer, on the side away from the camera ----
+    // ---- compact pill: [camera] time ... equalizer (or AD badge), laid out away from the camera ----
+
+    private val clockPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 14 * dp; isFakeBoldText = true }
+    private val adPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; textSize = 10.5f * dp; isFakeBoldText = true }
+    private val adBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFC107.toInt() }
+
+    /**
+     * Playback time for the pill: music counts up (time played), ads count down (time left),
+     * live streams (no duration) say LIVE.
+     */
+    private fun playbackText(m: MediaInfo): String {
+        val pos = m.currentPositionMs()
+        return when {
+            m.durationMs <= 0 -> if (m.isAd) "" else "LIVE"
+            m.isAd -> fmt(m.durationMs - pos)
+            else -> fmt(pos)
+        }
+    }
 
     private fun drawCompact(c: Canvas, m: MediaInfo, alpha: Float) {
         val s = shape.height() * 0.62f
         val cy = shape.centerY()
         val pad = 12 * dp
-        val barsRight = when (side) {
-            Side.LEFT -> hole.left - 6 * dp
-            else -> shape.right - pad
+        val time = playbackText(m)
+        clockPaint.alpha = (255 * alpha).toInt()
+        val baseline = cy - (clockPaint.descent() + clockPaint.ascent()) / 2
+        val indicatorRight: Float
+        when (side) {
+            Side.RIGHT -> {
+                c.drawText(time, hole.right + 8 * dp, baseline, clockPaint)
+                indicatorRight = shape.right - pad
+            }
+            Side.LEFT -> {
+                c.drawText(time, hole.left - 8 * dp - clockPaint.measureText(time), baseline, clockPaint)
+                indicatorRight = shape.left + pad + 24 * dp
+            }
+            Side.CENTER -> {
+                c.drawText(time, shape.left + pad, baseline, clockPaint)
+                indicatorRight = shape.right - pad
+            }
         }
-        drawEqualizer(c, barsRight, cy, s, m.playing, alpha)
-        if (m.playing) postInvalidateOnAnimation() // bars animate only while visible and playing
+        if (m.isAd) {
+            drawAdBadge(c, indicatorRight, cy, alpha)
+            if (m.playing) postInvalidateDelayed(1000 - m.currentPositionMs() % 1000) // tick on the second
+        } else {
+            drawEqualizer(c, indicatorRight, cy, s, m.playing, alpha)
+            if (m.playing) postInvalidateOnAnimation() // bars animate (and time updates) only while visible and playing
+        }
+    }
+
+    /** Yellow "AD" chip, right-aligned at [right]. */
+    private fun drawAdBadge(c: Canvas, right: Float, cy: Float, alpha: Float): Float {
+        val label = "AD"
+        val w = adPaint.measureText(label) + 10 * dp; val h = 16 * dp
+        adBg.alpha = (255 * alpha).toInt(); adPaint.alpha = (255 * alpha).toInt()
+        c.drawRoundRect(right - w, cy - h / 2, right, cy + h / 2, 4 * dp, 4 * dp, adBg)
+        c.drawText(label, right - w + 5 * dp, cy - (adPaint.descent() + adPaint.ascent()) / 2, adPaint)
+        return w
     }
 
     private fun drawEqualizer(c: Canvas, right: Float, cy: Float, h: Float, playing: Boolean, alpha: Float) {
@@ -112,9 +158,19 @@ class IslandView(context: Context, private val onTouch: (MotionEvent) -> Boolean
         val tw = shape.right - pad - tx
         textArea.set(artRect.left, artRect.top, shape.right - pad, artRect.bottom)
         titlePaint.alpha = alpha; subPaint.alpha = alpha; timePaint.alpha = alpha
-        c.drawText(TextUtils.ellipsize(m.title.ifEmpty { "Unknown title" }, titlePaint, tw, TextUtils.TruncateAt.END).toString(),
-            tx, artRect.top + 26 * dp, titlePaint)
-        c.drawText(TextUtils.ellipsize(m.artist, subPaint, tw, TextUtils.TruncateAt.END).toString(),
+        var titleX = tx
+        if (m.isAd) {
+            val titleMid = artRect.top + 26 * dp + (titlePaint.ascent() + titlePaint.descent()) / 2
+            val bw = adPaint.measureText("AD") + 10 * dp
+            drawAdBadge(c, tx + bw, titleMid, a)
+            titleX = tx + bw + 8 * dp
+        }
+        // During YouTube ads the session still carries the upcoming video's title: label it as such.
+        val title = if (m.isAd) "Advertisement" else m.title.ifEmpty { "Unknown title" }
+        val sub = if (m.isAd) (if (m.title.isNotEmpty()) "Up next: ${m.title}" else "") else m.artist
+        c.drawText(TextUtils.ellipsize(title, titlePaint, tw - (titleX - tx), TextUtils.TruncateAt.END).toString(),
+            titleX, artRect.top + 26 * dp, titlePaint)
+        c.drawText(TextUtils.ellipsize(sub, subPaint, tw, TextUtils.TruncateAt.END).toString(),
             tx, artRect.top + 48 * dp, subPaint)
 
         // Progress

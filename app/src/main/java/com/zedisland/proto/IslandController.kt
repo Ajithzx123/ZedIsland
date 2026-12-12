@@ -96,6 +96,7 @@ class IslandController(
         store.sp.registerOnSharedPreferenceChangeListener(prefListener)
         layout()
         mediaSource.start()
+
     }
 
     fun detach() {
@@ -223,7 +224,7 @@ class IslandController(
         lastPlaying = m?.playing == true
         media = m
         view?.media = m
-        Log.i(TAG, "media: ${m?.let { "${it.title} — ${it.artist} playing=${it.playing} art=${it.art != null} (${it.packageName})" } ?: "none"} pillHidden=$pillHidden")
+        Log.i(TAG, "media: ${m?.let { "${it.title} — ${it.artist} playing=${it.playing} ad=${it.isAd} art=${it.art != null} (${it.packageName})" } ?: "none"} pillHidden=$pillHidden")
         if (drag == Drag.NONE) animatePill()
     }
 
@@ -253,9 +254,10 @@ class IslandController(
         val ph = maxOf(hole.h, 28 * d)
         val compact = when (side) {
             // Only the equalizer is shown, so the pill grows just enough to hold it.
-            IslandView.Side.RIGHT -> RectF(idle.left, hole.cy - ph / 2, idle.right + 44 * d, hole.cy + ph / 2)
-            IslandView.Side.LEFT -> RectF(idle.left - 44 * d, hole.cy - ph / 2, idle.right, hole.cy + ph / 2)
-            IslandView.Side.CENTER -> RectF(idle.left - 40 * d, hole.cy - ph / 2, idle.right + 40 * d, hole.cy + ph / 2)
+            // Room for the playback time (counts up for music, down for ads) plus the equalizer / AD badge.
+            IslandView.Side.RIGHT -> RectF(idle.left, hole.cy - ph / 2, idle.right + 104 * d, hole.cy + ph / 2)
+            IslandView.Side.LEFT -> RectF(idle.left - 104 * d, hole.cy - ph / 2, idle.right, hole.cy + ph / 2)
+            IslandView.Side.CENTER -> RectF(idle.left - 60 * d, hole.cy - ph / 2, idle.right + 60 * d, hole.cy + ph / 2)
         }.apply { offset(when { left < 0 -> -left; right > sw -> sw - right; else -> 0f }, 0f) }
         val collapsed = lerpRect(idle, compact, c)
 
