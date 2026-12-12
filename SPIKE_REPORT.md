@@ -1,0 +1,92 @@
+# ZedIsland — NX-001..008 feasibility report
+
+Install: `adb install -r app/build/outputs/apk/debug/app-debug.apk`
+
+| Check | Xiaomi 13 Pro | Samsung | Pixel |
+|---|---|---|---|
+| Pill shows over apps (NX-001) | | | |
+| Overlay permission flow (NX-002) | | | |
+| Aligned to cutout (NX-003) | | | |
+| Survives screen off/on, lock/unlock (NX-004) | | | |
+| Survives swipe from recents / reboot | | | |
+| Tap expand/collapse smooth | | | |
+| Touches outside island pass through | | | |
+| Rotation, fullscreen video, split-screen | | | |
+| Android version / OEM notes (NX-006/007) | | | |
+
+Go/no-go (NX-008): _pending device results_
+
+## Results — Realme RMX2170 (Android 12 / API 31, ColorOS, top-left punch-hole)
+
+| Check | Result |
+|---|---|
+| Overlay permission flow (NX-002) | Works (user-granted via Settings) |
+| Pill shows over apps (NX-001) | Works, foreground service stays up |
+| Cutout alignment (NX-003) | Works after fix: cutout reported as Rect(-4,0,154,110); pill clamped on-screen at left |
+| Screen off/on (NX-004) | Service survives, receiver fires, relayout runs |
+| **Touch in status-bar region** | **FAILS: taps over the cutout never reach the overlay.** Taps 300px lower arrive and expand the pill. ColorOS's status bar window sits above TYPE_APPLICATION_OVERLAY and swallows touches |
+| Expand animation | Works, but expanded pill is clipped at left edge (x offset not re-clamped) |
+| Not yet tested | swipe from recents, reboot, rotation, fullscreen video, split-screen, Xiaomi, Samsung, Pixel |
+
+Debug aid: `adb shell am startservice --ei yoff <px> -n com.zedisland.proto/.OverlayService` shifts the pill down.
+
+Implication for NX-008: rendering over the cutout is feasible; **interaction over the status bar is the blocker.** Options: (a) test on Xiaomi 13 Pro/Pixel first, (b) accessibility-overlay window (TYPE_ACCESSIBILITY_OVERLAY) — conflicts with the no-AccessibilityService policy and needs Play justification, (c) make the pill tap-through-free and trigger expand via notification/media events plus a gesture just below the bar, (d) OEM-specific workarounds. Decide after the Xiaomi test.
+
+## Round 2 — Realme RMX2170 after fixes (see RESEARCH_REPORT.md)
+
+| Check | Result |
+|---|---|
+| Camera position | cx=75, cy=55, diameter 69px (cutout rect 158x110 padded; corrected by min-side heuristic). **Auto estimate was off.** User calibrated by eye to cx=105, cy=73, diameter 53px (offset +30,+18, hole -16px vs auto). Aligned after calibration ✔. The cutout rect centre is not the hole centre on Realme, so calibration UI is mandatory in onboarding |
+| Idle size | Circle exactly over camera; status bar clock no longer covered |
+| Tap on camera (standard mode) | Not delivered (status bar owns it) — expected, platform limit |
+| Tap on touch strip (y=150) | Expands ✔ |
+| Tap to collapse | Collapses ✔ |
+| Expanded card | Window Rect(24,9–1056,459), fully on-screen, no clipping ✔. Status-bar icons draw on top of it (app overlay limit) |
+| Force-stop | Service stops (expected for force-stop; restart on boot is M2/NX-041) |
+| Rotation | Not tested: ColorOS blocks `settings put system user_rotation` from adb; rotate manually |
+| Enhanced (accessibility) mode | Built; needs the user to enable "ZedIsland enhanced touch" in Accessibility settings |
+
+## Round 3: Adaptive calibration engine (NX-Calibration spike)
+
+Code: `app/src/main/java/com/zedisland/proto/calib/`. Catalog: `app/src/main/assets/calibration_profiles.json`. Tests: `app/src/test/.../CalibrationTest.kt` (20/20 pass).
+
+| Layer | Implementation |
+|---|---|
+| Geometry detector + device identifier | `DeviceReader` → `DisplayConfig`: manufacturer, model, device codename, API, resolution, densityDpi, rotation, status bar, top cutout rect. Fingerprint excludes rotation and never uses IMEI/serial/Android ID |
+| Profile resolver | Priority: local override (same fingerprint) → exact display-config profile → manufacturer+model profile → Android geometry → fallback. API range respected; a profile that names a display field must match it |
+| Calibration engine | Corrections are **cutout-centre-relative dp** (Δ = desired − detected), so they scale with density/resolution |
+| Confidence evaluator | Lab-verified exact → start silently. Lab/community verified → start + optional check. Experimental, padded Android rect, no cutout → ask "Looks good / Adjust". "Looks good" approves one placement (config + profile/source); if the profile is killed and the island moves, it asks again |
+| Overlay validator | After every layout, compares the actual window position/size with the requested one and records the result (`health` prefs) |
+| Local override store | User calibration tied to fingerprint; a stale override (config changed) is ignored and flagged |
+| Profile catalog | Bundled JSON, plus a cached remote catalog file: newer version replaces it, and `disabledProfileIds` is the kill switch (Firebase download comes in M4) |
+| Community pipeline | Opt-in dialog after Save builds the anonymous payload (model, API, display, cutout, dp offsets) and logs it. **Nothing is sent** in the spike |
+
+Realme profile `realme_rmx2170_v1`: status **experimental**, 1 sample. Correction +10.0 / +6.0 dp, hole 17.7 dp. Raw evidence kept in the catalog: hole (105,73) px, 53 px, portrait, 480 dpi, cutout [-4,0][154,110].
+
+### On-device results (Realme RMX2170, API 31)
+| Scenario | Result |
+|---|---|
+| First start, no local data | PROFILE_EXACT → ASK_CHECK; alignment screen opened automatically; hole (105,73) 53 px ✔ |
+| Adjust → → , Width + → Save | Live preview moved (108,73, 54.6 px); saved; LOCAL → START ✔ |
+| Opt-in share dialog | Payload shown/logged, no identifiers, not sent ✔ |
+| Clear my calibration | Back to PROFILE_EXACT → ASK_CHECK ✔ |
+| Kill switch (remote catalog disables profile) | ANDROID → ASK_CHECK ("looks padded") ✔ |
+| Looks good, then kill switch | Acceptance does not carry over to the new placement → ASK_CHECK ✔ |
+| Remote catalog removed | PROFILE_EXACT → START (previous acceptance restored) ✔ |
+| Overlay validator | "ok" (actual 34,1 vs requested 33,0, within 1 px) ✔ |
+| Tap strip expand/collapse | ✔ |
+| **Bug found and fixed** | First layout was skipped on a fresh start (`isAttachedToWindow` is false until the first traversal), leaving the window 1×1 px. Now gated on addView having returned |
+
+### Acceptance criteria status
+1 auto geometry ✔ · 2 most-specific profile ✔ (unit tests) · 3 local wins ✔ · 4 unknown devices use Android geometry ✔ (unit test) · 5 manual correction persists ✔ · 6 known lab-verified devices skip the check ✔ (unit test; no lab-verified profile exists yet) · 7 remote disable ✔ (local catalog file standing in for Firebase) · 8 Realme profile testable alone ✔ · **9 Xiaomi 13 Pro baseline: pending** · 10 Samsung/Pixel unverified ✔ (left as assumptions)
+
+## Round 4: Ring calibration method (Realme)
+
+- **Finding:** a punch hole has no pixels, so a red circle the size of the hole (or smaller) is invisible: it "hides inside the camera". The precise, user-checkable target is **a thin, even red ring visible all the way around the camera**. In normal use the island is black, so that ring becomes a black margin that hides the camera edge.
+- **Adjust screen:**
+  - On-screen steps: centre, then Bigger until red shows on every side, then Smaller until the ring is thinnest but still complete.
+  - Help lines for "no red" and "red on one side".
+  - Uniform Bigger/Smaller, with width/height behind "Camera not round?".
+  - 1 physical px steps, with a 3 px toggle.
+- **UX bug fixed:** Save was at the very bottom, partly under the nav bar, so the user's first "save" never happened. It now sits directly under Size.
+- **Realme result:** centre (105,73) px unchanged; diameter **94 px** (31.4 dp), up from 53 px. Profile `realme_rmx2170_v1` updated (still experimental, 1 sample); raw evidence for both rounds kept in the catalog.

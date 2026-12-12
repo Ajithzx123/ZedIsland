@@ -1,0 +1,39 @@
+{
+  "catalogVersion": 1,
+  "disabledProfileIds": [],
+  "profiles": [
+    {
+      "profileId": "realme_rmx2170_v1",
+      "manufacturer": "realme",
+      "model": "RMX2170",
+      "device": "RMX2170L1",
+      "androidApiRange": [
+        29,
+        36
+      ],
+      "display": {
+        "orientation": "portrait",
+        "widthPx": 1080,
+        "heightPx": 2400,
+        "densityDpi": 480,
+        "cutoutRect": [
+          -4,
+          0,
+          154,
+          110
+        ]
+      },
+      "correction": {
+        "coordinateSpace": "cutout_center_relative_dp",
+        "offsetXDp": 10.0,
+        "offsetYDp": 6.0,
+        "holeWidthDp": 31.4,
+        "holeHeightDp": 31.4
+      },
+      "confidence": "experimental",
+      "sampleCount": 1,
+      "profileVersion": 1,
+      "evidence": "Raw, unverified, one user by eye. Round 2 (2026-12-13, ring method: thin even red ring visible around camera): hole centre (105,73) px, diameter 94 px (31.4 dp). Round 1 (circle-over-camera method, superseded: circle hid inside the hole): (105,73) px, 53 px. Portrait screen px, origin top-left, 480 dpi, API 31, reported cutout [-4,0][154,110] (centre 75,55)."
+    }
+  ]
+}
