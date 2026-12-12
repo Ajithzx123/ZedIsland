@@ -32,10 +32,6 @@
 
         <!-- Native screens that need the real overlay (alignment) and the spike's developer panel. -->
         <activity
-            android:name="com.zedisland.island.CalibrationActivity"
-            android:exported="false"
-            android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar" />
-        <activity
             android:name="com.zedisland.island.AppFilterActivity"
             android:exported="false"
             android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar" />

@@ -38,13 +38,13 @@ class PermissionStates {
       );
 
   @override
-  bool operator ==(Object o) =>
-      o is PermissionStates &&
-      o.overlay == overlay &&
-      o.notificationAccess == notificationAccess &&
-      o.accessibility == accessibility &&
-      o.postNotifications == postNotifications &&
-      o.batteryOptimizationIgnored == batteryOptimizationIgnored;
+  bool operator ==(Object other) =>
+      other is PermissionStates &&
+      other.overlay == overlay &&
+      other.notificationAccess == notificationAccess &&
+      other.accessibility == accessibility &&
+      other.postNotifications == postNotifications &&
+      other.batteryOptimizationIgnored == batteryOptimizationIgnored;
 
   @override
   int get hashCode =>
@@ -126,6 +126,55 @@ class KnownApp {
         label: m['label'] as String,
         blocked: m['blocked'] == true,
         icon: (m['icon'] as List?)?.cast<int>(),
+      );
+}
+
+/// Live alignment state from the native session (geometry in physical pixels).
+class CalibrationSnapshot {
+  const CalibrationSnapshot({
+    required this.source,
+    required this.action,
+    required this.reason,
+    required this.adjusting,
+    required this.holeCenterX,
+    required this.holeCenterY,
+    required this.holeWidth,
+    required this.holeHeight,
+    required this.screenWidth,
+    required this.screenHeight,
+    required this.density,
+    required this.device,
+  });
+
+  final String source;
+  final String action;
+  final String reason;
+  final bool adjusting;
+  final double holeCenterX;
+  final double holeCenterY;
+  final double holeWidth;
+  final double holeHeight;
+  final int screenWidth;
+  final int screenHeight;
+  final double density;
+  final String device;
+
+  /// Bottom edge of the island circle in logical pixels, so the UI can keep clear of it.
+  double get islandBottomDp => (holeCenterY + holeHeight / 2) / density;
+
+  factory CalibrationSnapshot.fromMap(Map<dynamic, dynamic> m) => CalibrationSnapshot(
+        source: (m['source'] ?? '') as String,
+        action: (m['action'] ?? '') as String,
+        reason: (m['reason'] ?? '') as String,
+        adjusting: m['adjusting'] == true,
+        holeCenterX: (m['holeCenterX'] as num? ?? 0).toDouble(),
+        holeCenterY: (m['holeCenterY'] as num? ?? 0).toDouble(),
+        holeWidth: (m['holeWidth'] as num? ?? 0).toDouble(),
+        holeHeight: (m['holeHeight'] as num? ?? 0).toDouble(),
+        screenWidth: (m['screenWidth'] as num? ?? 0).toInt(),
+        screenHeight: (m['screenHeight'] as num? ?? 0).toInt(),
+        density: (m['density'] as num? ?? 1).toDouble(),
+        device: (m['device'] ?? '') as String,
       );
 }
 

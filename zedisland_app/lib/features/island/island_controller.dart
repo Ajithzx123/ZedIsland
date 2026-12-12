@@ -40,6 +40,7 @@ class IslandController extends GetxController with WidgetsBindingObserver {
     }
   }
 
+  @override
   Future<void> refresh() async {
     try {
       state.value = await repo.getState();
@@ -47,8 +48,8 @@ class IslandController extends GetxController with WidgetsBindingObserver {
   }
 
   @override
-  void didChangeAppLifecycleState(AppLifecycleState s) {
-    if (s == AppLifecycleState.resumed) refresh();
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) refresh();
   }
 
   Future<bool> startIsland() async {
@@ -76,7 +77,8 @@ class IslandController extends GetxController with WidgetsBindingObserver {
 
   Future<void> openPermission(PermissionKind k) => repo.openPermissionSettings(k);
   Future<void> requestPostNotifications() => repo.requestPostNotifications();
-  Future<void> openCalibration() => repo.openCalibration();
+  /// Opens the Flutter alignment screen (the real island previews the changes live).
+  void openCalibration() => Get.toNamed('/calibration');
 
   @override
   void onClose() {

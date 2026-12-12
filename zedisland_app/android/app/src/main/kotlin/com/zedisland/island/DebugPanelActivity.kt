@@ -54,7 +54,6 @@ class DebugPanelActivity : Activity() {
                 }
             })
             addView(btn("Message previews: choose apps") { startActivity(Intent(this@DebugPanelActivity, AppFilterActivity::class.java)) })
-            addView(btn("Check alignment") { startActivity(Intent(this@DebugPanelActivity, CalibrationActivity::class.java)) })
             addView(btn("Clear my calibration") { CalibrationStore(this@DebugPanelActivity).apply { local = null; acceptedKey = null } })
             addView(row(btn("Test kill switch: disable Realme profile") { writeRemote(true) },
                         btn("Remove remote catalog") { writeRemote(false) }))
@@ -99,6 +98,6 @@ class DebugPanelActivity : Activity() {
         startForegroundService(Intent(this, OverlayService::class.java))
         // Conditional onboarding check: only when confidence is low or the config is new.
         val st = Calibration.current(this, getSystemService(WINDOW_SERVICE) as WindowManager)
-        if (st.resolution.action == Action.ASK_CHECK) startActivity(Intent(this, CalibrationActivity::class.java))
+        // Alignment checks now live in the Flutter app (onboarding / settings).
     }
 }

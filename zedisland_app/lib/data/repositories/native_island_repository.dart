@@ -27,8 +27,8 @@ class NativeIslandRepository implements IslandRepository {
       _commands.invokeMethod('updateConfig', {
         'schemaVersion': Channels.schemaVersion,
         'payload': {
-          if (chargingRing != null) 'chargingRing': chargingRing.wire,
-          if (messagesEnabled != null) 'messagesEnabled': messagesEnabled,
+          'chargingRing': ?chargingRing?.wire,
+          'messagesEnabled': ?messagesEnabled,
         },
       });
 
@@ -49,8 +49,28 @@ class NativeIslandRepository implements IslandRepository {
   @override
   Future<void> requestPostNotifications() => _permissions.invokeMethod('requestPostNotifications');
 
+  Future<CalibrationSnapshot> _calibration(String method, [Map<String, Object?>? args]) async =>
+      CalibrationSnapshot.fromMap(await _commands.invokeMethod<Map>(method, args) ?? const {});
+
   @override
-  Future<void> openCalibration() => _commands.invokeMethod('openCalibration');
+  Future<CalibrationSnapshot> calibrationBegin() => _calibration('calibrationBegin');
+  @override
+  Future<CalibrationSnapshot> calibrationAdjust() => _calibration('calibrationAdjust');
+  @override
+  Future<CalibrationSnapshot> calibrationNudge({double dx = 0, double dy = 0, double dw = 0, double dh = 0}) =>
+      _calibration('calibrationNudge', {'dx': dx, 'dy': dy, 'dw': dw, 'dh': dh});
+  @override
+  Future<CalibrationSnapshot> calibrationReset() => _calibration('calibrationReset');
+  @override
+  Future<CalibrationSnapshot> calibrationAccept() => _calibration('calibrationAccept');
+  @override
+  Future<CalibrationSnapshot> calibrationSave() async {
+    final r = await _commands.invokeMethod<Map>('calibrationSave');
+    return CalibrationSnapshot.fromMap((r?['snapshot'] as Map?) ?? const {});
+  }
+
+  @override
+  Future<void> calibrationEnd() => _commands.invokeMethod('calibrationEnd');
 
   @override
   Future<void> openAppNotificationSettings(String package) =>

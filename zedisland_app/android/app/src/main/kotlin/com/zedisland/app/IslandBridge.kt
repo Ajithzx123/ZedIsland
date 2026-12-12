@@ -12,13 +12,13 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.view.WindowManager
 import com.zedisland.island.AppFilterActivity
-import com.zedisland.island.CalibrationActivity
 import com.zedisland.island.DebugPanelActivity
 import com.zedisland.island.IslandSettings
 import com.zedisland.island.OverlayService
 import com.zedisland.island.StatusBus
 import com.zedisland.island.ZedAccessibilityService
 import com.zedisland.island.calib.Calibration
+import com.zedisland.island.calib.CalibrationSession
 import com.zedisland.island.calib.CalibrationStore
 import com.zedisland.island.messages.MessageSettings
 import io.flutter.embedding.engine.FlutterEngine
@@ -31,7 +31,7 @@ import java.io.ByteArrayOutputStream
  * Versioned platform contract between the Flutter app and the native island (schemaVersion 1).
  *
  *  zedisland/commands     getState, startIsland, stopIsland, updateConfig, setAppBlocked, getKnownApps,
- *                         openCalibration, openAppNotificationSettings, openDebugPanel
+ *                         calibrationBegin/Adjust/Nudge/Reset/Accept/Save/End, openAppNotificationSettings, openDebugPanel
  *  zedisland/permissions  getStates, openSettings, requestPostNotifications
  *  zedisland/events       stream of status snapshots (island started/stopped, permission changes)
  *
@@ -76,7 +76,26 @@ class IslandBridge(private val activity: Activity, engine: FlutterEngine) {
                     result.success(true)
                 }
                 "getKnownApps" -> result.success(knownApps())
-                "openCalibration" -> { activity.startActivity(Intent(activity, CalibrationActivity::class.java)); result.success(true) }
+                "calibrationBegin" -> {
+                    // The preview needs the real island: start it if it is not running yet.
+                    if (OverlayService.running == null && Settings.canDrawOverlays(ctx))
+                        ctx.startForegroundService(Intent(ctx, OverlayService::class.java))
+                    session().begin(); result.success(session().snapshot())
+                }
+                "calibrationAdjust" -> { session().startAdjust(); result.success(session().snapshot()) }
+                "calibrationNudge" -> {
+                    session().nudgePx(
+                        (call.argument<Number>("dx") ?: 0).toFloat(), (call.argument<Number>("dy") ?: 0).toFloat(),
+                        (call.argument<Number>("dw") ?: 0).toFloat(), (call.argument<Number>("dh") ?: 0).toFloat())
+                    result.success(session().snapshot())
+                }
+                "calibrationReset" -> { session().reset(); result.success(session().snapshot()) }
+                "calibrationAccept" -> { session().accept(); result.success(session().snapshot()) }
+                "calibrationSave" -> {
+                    val payload = session().save()
+                    result.success(mapOf("snapshot" to session().snapshot(), "sharePayload" to payload))
+                }
+                "calibrationEnd" -> { session().end(); statusListener(); result.success(true) }
                 "openAppNotificationSettings" -> {
                     val pkg = call.argument<String>("package")!!
                     runCatching {
@@ -94,6 +113,9 @@ class IslandBridge(private val activity: Activity, engine: FlutterEngine) {
             result.error("native_error", e.javaClass.simpleName, null)
         }
     }
+
+    private var calibration: CalibrationSession? = null
+    private fun session() = calibration ?: CalibrationSession(ctx).also { calibration = it }
 
     private fun updateConfig(p: Map<String, Any?>) {
         (p["chargingRing"] as? String)?.let { name ->

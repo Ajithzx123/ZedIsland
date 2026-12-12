@@ -18,8 +18,7 @@ class IslandPreview extends StatefulWidget {
 }
 
 class _IslandPreviewState extends State<IslandPreview> with SingleTickerProviderStateMixin {
-  late final AnimationController _bars =
-      AnimationController(vsync: this, duration: const Duration(milliseconds: 1200))..repeat();
+  late final AnimationController _bars;
   Timer? _timer;
   int _i = 0;
   static const _order = [_Stage.idle, _Stage.music, _Stage.charging, _Stage.message];
@@ -29,6 +28,7 @@ class _IslandPreviewState extends State<IslandPreview> with SingleTickerProvider
   @override
   void initState() {
     super.initState();
+    _bars = AnimationController(vsync: this, duration: const Duration(milliseconds: 1200))..repeat();
     _timer = Timer.periodic(const Duration(milliseconds: 2600), (_) => setState(() => _i++));
   }
 
@@ -163,7 +163,7 @@ class _Equalizer extends StatelessWidget {
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
         animation: anim,
-        builder: (_, __) => Row(
+        builder: (_, _) => Row(
           mainAxisSize: MainAxisSize.min,
           children: List.generate(4, (i) {
             final amp = .35 + .65 * (math.sin(anim.value * 2 * math.pi * (1 + i * .3) + i).abs());
