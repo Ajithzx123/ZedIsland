@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="a11y_desc">ZedIsland uses this only to draw the island above the status bar so you can tap it on the camera. It does not read screen content.</string>
+</resources>
