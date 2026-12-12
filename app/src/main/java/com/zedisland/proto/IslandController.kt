@@ -112,7 +112,9 @@ class IslandController(
         val margin = 8 * d
         val ew = minOf(cfg.widthPx - 2 * margin, 360 * d)
         val eLeft = (hole.cx - ew / 2).coerceIn(margin, cfg.widthPx - margin - ew)
-        val eTop = maxOf(0f, hole.cy - r - 4 * d)
+        // Opens below the status bar: nothing draws over it and every tap on it is delivered
+        // (in app-overlay mode the status bar owns its strip). Still clears the camera island.
+        val eTop = maxOf(cfg.statusBarPx.toFloat(), hole.cy + r) + 6 * d
         val exp = RectF(eLeft, eTop, eLeft + ew, eTop + 150 * d)
 
         val shape = RectF(lerp(idle.left, exp.left, f), lerp(idle.top, exp.top, f),
