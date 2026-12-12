@@ -161,3 +161,9 @@ Note: one adb test swipe landed on YouTube underneath and opened a Play Store pa
 - **Controls (verified):** global On/Off, per-app block list (apps appear after they first post). A blocked app or Off shows nothing.
 - **Not built:** reply/action buttons, grouping several messages, lock-screen handling, an allow-list-only mode.
 - **Tested with** `cmd notification post` (package "Shell"); real WhatsApp/Telegram sender photos are untested.
+
+### Layering and banner control (message previews)
+- **Verified on a real WhatsApp message (enhanced mode):** the island draws *above* the system heads-up banner (accessibility overlay layer). It covers the top of the banner; the banner's body and Reply / Mark as read / Mute buttons remain visible below. In standard mode the banner is above the island.
+- **Cannot be done by an app:** hide the other app's banner, or change its notification settings. Dismissing the notification would delete the message from the shade.
+- **Added:** a "Banner" button per app in the message-previews list. It opens that app's system notification settings (`ACTION_APP_NOTIFICATION_SETTINGS`; on Realme: `com.oplus.notificationmanager`, with Lock screen / Banner / Bubble checkboxes) so the user can turn the banner off themselves. Verified for WhatsApp; nothing was changed.
+- **Accessibility service dropping:** it was switched off by `am force-stop` during testing, not by reinstalling (`install -r` kept it enabled). A normal user force-stopping the app will see the same, so onboarding should detect and re-prompt.
