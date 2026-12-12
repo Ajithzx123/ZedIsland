@@ -25,7 +25,7 @@ import kotlin.math.sin
  *  - [hole]: where the camera sits (content never draws over it)
  * [compactFraction] 0 = idle circle, 1 = now-playing pill; [expandedFraction] 0..1 = card.
  */
-class IslandView(context: Context, private val onTouchUp: (x: Float, y: Float) -> Unit) : View(context) {
+class IslandView(context: Context, private val onTouch: (MotionEvent) -> Boolean) : View(context) {
 
     enum class Side { LEFT, CENTER, RIGHT } // where the camera is; the pill extends away from it
     enum class Hit { PREV, PLAY_PAUSE, NEXT, OPEN_APP, OTHER }
@@ -73,20 +73,16 @@ class IslandView(context: Context, private val onTouchUp: (x: Float, y: Float) -
         }
     }
 
-    // ---- compact pill: [art] beside the camera, equalizer at the far end ----
+    // ---- compact pill: just the equalizer, on the side away from the camera ----
 
     private fun drawCompact(c: Canvas, m: MediaInfo, alpha: Float) {
         val s = shape.height() * 0.62f
         val cy = shape.centerY()
-        val pad = 10 * dp
-        val artLeft: Float; val barsRight: Float
-        when (side) {
-            Side.RIGHT -> { artLeft = hole.right + 6 * dp; barsRight = shape.right - pad }
-            Side.LEFT -> { artLeft = shape.left + pad; barsRight = hole.left - 6 * dp }
-            Side.CENTER -> { artLeft = shape.left + pad; barsRight = shape.right - pad }
+        val pad = 12 * dp
+        val barsRight = when (side) {
+            Side.LEFT -> hole.left - 6 * dp
+            else -> shape.right - pad
         }
-        val art = RectF(artLeft, cy - s / 2, artLeft + s, cy + s / 2)
-        drawArt(c, m.art, art, 6 * dp, alpha)
         drawEqualizer(c, barsRight, cy, s, m.playing, alpha)
         if (m.playing) postInvalidateOnAnimation() // bars animate only while visible and playing
     }
@@ -210,12 +206,10 @@ class IslandView(context: Context, private val onTouchUp: (x: Float, y: Float) -
         else -> Hit.OTHER
     }
 
+    /** All gestures (tap, drag, outside touch) are interpreted by IslandController. */
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (event.actionMasked == MotionEvent.ACTION_UP) {
-            android.util.Log.i("ZedIsland", "tap at ${event.x},${event.y}")
-            performClick(); onTouchUp(event.x, event.y)
-        }
-        return true
+        if (event.actionMasked == MotionEvent.ACTION_UP) performClick()
+        return onTouch(event)
     }
 
     override fun performClick(): Boolean = super.performClick()

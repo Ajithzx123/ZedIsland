@@ -8,9 +8,10 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.util.Log
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.VelocityTracker
+import android.view.ViewConfiguration
 import android.view.WindowManager
-import android.view.animation.DecelerateInterpolator
-import android.view.animation.OvershootInterpolator
 import com.zedisland.proto.calib.Calibration
 import com.zedisland.proto.calib.CalibrationStore
 import com.zedisland.proto.media.MediaInfo
@@ -50,6 +51,23 @@ class IslandController(
     private var compactAnimator: ValueAnimator? = null
 
     private var media: MediaInfo? = null
+    /** User swiped the pill away: hidden until playback stops or pauses and plays again. */
+    private var pillHidden = false
+    private var lastPlaying = false
+
+    // Cached calibration (reading it re-parses the catalog): refreshed by layout(), reused per frame.
+    private var cached: Calibration.State? = null
+
+    // Gesture state
+    // No pull-down-to-open: a downward swipe from the top edge is the system's notification-shade
+    // gesture and the system cancels our touch stream (verified on ColorOS).
+    private enum class Drag { NONE, COLLAPSE, HIDE_PILL }
+    private var drag = Drag.NONE
+    private var downX = 0f; private var downY = 0f
+    private var velocity: VelocityTracker? = null
+    private val slop = ViewConfiguration.get(ctx).scaledTouchSlop
+    private val flingMin = 900 * ctx.resources.displayMetrics.density / 2.75f // px/s
+    private val autoCollapse = Runnable { if (expanded && drag == Drag.NONE) setExpanded(false) }
     private val mediaSource = MediaSource(ctx) { onMedia(it) }
     val mediaStatus get() = mediaSource.status
 
@@ -57,13 +75,14 @@ class IslandController(
 
     fun attach() {
         if (view != null) return
-        val v = IslandView(ctx) { x, y -> onTap(x, y) }
+        val v = IslandView(ctx) { e -> onTouch(e) }
         val p = WindowManager.LayoutParams(
             1, 1, windowType,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or // tap outside closes the player
                 WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
             PixelFormat.TRANSLUCENT
         ).apply {
@@ -82,13 +101,72 @@ class IslandController(
     fun detach() {
         mediaSource.stop()
         animator?.cancel(); compactAnimator?.cancel()
+        view?.removeCallbacks(autoCollapse)
         store.sp.unregisterOnSharedPreferenceChangeListener(prefListener)
         view?.let { runCatching { wm.removeView(it) } }
         view = null; lp = null; added = false
     }
 
     /** Re-measure (rotation, screen on, calibration change). */
-    fun layout() = apply()
+    fun layout() { cached = null; apply() }
+
+    // ---- gestures ----
+
+    private fun onTouch(e: MotionEvent): Boolean {
+        val v = view ?: return false
+        if (e.actionMasked == MotionEvent.ACTION_OUTSIDE) {
+            if (expanded && drag == Drag.NONE) { Log.i(TAG, "outside touch: collapse"); setExpanded(false) }
+            return true
+        }
+        // Raw coordinates: the window resizes while dragging, so window-local ones would jump.
+        val dx = e.rawX - downX; val dy = e.rawY - downY
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = e.rawX; downY = e.rawY; drag = Drag.NONE
+                velocity?.recycle(); velocity = VelocityTracker.obtain().also { it.addMovement(e) }
+                v.removeCallbacks(autoCollapse)
+            }
+            MotionEvent.ACTION_MOVE -> {
+                velocity?.addMovement(e)
+                if (drag == Drag.NONE && (kotlin.math.abs(dx) > slop || kotlin.math.abs(dy) > slop)) {
+                    val horizontal = kotlin.math.abs(dx) > kotlin.math.abs(dy)
+                    drag = when {
+                        expanded && !horizontal && dy < 0 -> Drag.COLLAPSE
+                        !expanded && showPill() && (horizontal || dy < 0) -> Drag.HIDE_PILL
+                        else -> Drag.NONE
+                    }
+                    if (drag != Drag.NONE) { animator?.cancel(); compactAnimator?.cancel(); Log.i(TAG, "drag: $drag") }
+                }
+                when (drag) {
+                    // Card follows the finger up; pulling down past the top is resisted (rubber band).
+                    Drag.COLLAPSE -> { t = (1f + dy / (180 * d)).coerceIn(0f, 1f + 0.03f); apply() }
+                    Drag.HIDE_PILL -> {
+                        val dist = if (kotlin.math.abs(dx) > kotlin.math.abs(dy)) kotlin.math.abs(dx) else -dy
+                        c = (1f - dist / (90 * d)).coerceIn(0f, 1f); apply()
+                    }
+                    Drag.NONE -> Unit
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                velocity?.addMovement(e); velocity?.computeCurrentVelocity(1000)
+                val vx = velocity?.xVelocity ?: 0f; val vy = velocity?.yVelocity ?: 0f
+                velocity?.recycle(); velocity = null
+                val cancelled = e.actionMasked == MotionEvent.ACTION_CANCEL
+                when (drag) {
+                    Drag.NONE -> if (!cancelled) onTap(e.x, e.y)
+                    Drag.COLLAPSE -> setExpanded(cancelled.not() && !(t < 0.75f || vy < -flingMin), settle = true)
+                    Drag.HIDE_PILL -> {
+                        val fling = kotlin.math.abs(vx) > flingMin || vy < -flingMin
+                        if (!cancelled && (c < 0.6f || fling)) { pillHidden = true; Log.i(TAG, "pill hidden by swipe") }
+                        animatePill()
+                    }
+                }
+                drag = Drag.NONE
+                if (expanded) scheduleAutoCollapse()
+            }
+        }
+        return true
+    }
 
     private fun onTap(x: Float, y: Float) {
         val v = view ?: return
@@ -102,34 +180,51 @@ class IslandController(
         }
     }
 
-    private fun setExpanded(e: Boolean) {
+    private fun scheduleAutoCollapse() {
+        view?.removeCallbacks(autoCollapse)
+        view?.postDelayed(autoCollapse, AUTO_COLLAPSE_MS)
+    }
+
+    private fun setExpanded(e: Boolean, settle: Boolean = false) {
+        val changed = expanded != e
         expanded = e
         animator?.cancel()
         animator = ValueAnimator.ofFloat(t, if (e) 1f else 0f).apply {
-            duration = if (e) 420 else 280
-            interpolator = if (e) OvershootInterpolator(0.8f) else DecelerateInterpolator()
+            duration = if (e) 520 else 360
+            interpolator = when {
+                settle && !changed -> SpringInterpolator.SETTLE
+                e -> SpringInterpolator.OPEN
+                else -> SpringInterpolator.CLOSE
+            }
             addUpdateListener { t = it.animatedValue as Float; apply() }
+            start()
+        }
+        if (e) scheduleAutoCollapse() else view?.removeCallbacks(autoCollapse)
+    }
+
+    private fun showPill() = media != null && !pillHidden
+
+    private fun animatePill() {
+        val target = if (showPill()) 1f else 0f
+        if (c == target) { apply(); return }
+        compactAnimator?.cancel()
+        compactAnimator = ValueAnimator.ofFloat(c, target).apply {
+            duration = if (target == 1f) 480 else 340
+            interpolator = if (target == 1f) SpringInterpolator.OPEN else SpringInterpolator.CLOSE
+            addUpdateListener { c = it.animatedValue as Float; apply() }
             start()
         }
     }
 
     /** Media started/changed/stopped: morph between idle circle and now-playing pill. */
     private fun onMedia(m: MediaInfo?) {
-        val wasActive = media != null
+        // A swiped-away pill comes back when playback stops, or pauses and plays again.
+        if (m == null || (m.playing && !lastPlaying)) pillHidden = false
+        lastPlaying = m?.playing == true
         media = m
         view?.media = m
-        Log.i(TAG, "media: ${m?.let { "${it.title} — ${it.artist} playing=${it.playing} art=${it.art != null} (${it.packageName})" } ?: "none"}")
-        if (wasActive != (m != null)) {
-            compactAnimator?.cancel()
-            compactAnimator = ValueAnimator.ofFloat(c, if (m != null) 1f else 0f).apply {
-                duration = 380
-                interpolator = if (m != null) OvershootInterpolator(0.6f) else DecelerateInterpolator()
-                addUpdateListener { c = it.animatedValue as Float; apply() }
-                start()
-            }
-        } else {
-            apply() // card height / content changed
-        }
+        Log.i(TAG, "media: ${m?.let { "${it.title} — ${it.artist} playing=${it.playing} art=${it.art != null} (${it.packageName})" } ?: "none"} pillHidden=$pillHidden")
+        if (drag == Drag.NONE) animatePill()
     }
 
     // ---- geometry ----
@@ -140,7 +235,7 @@ class IslandController(
         val f = t
         val v = view ?: return
         val p = lp ?: return
-        val state = Calibration.current(ctx, wm, store)
+        val state = cached ?: Calibration.current(ctx, wm, store).also { cached = it }
         val hole = state.hole
         val cfg = state.cfg
         val sw = cfg.widthPx.toFloat()
@@ -157,9 +252,10 @@ class IslandController(
         }
         val ph = maxOf(hole.h, 28 * d)
         val compact = when (side) {
-            IslandView.Side.RIGHT -> RectF(idle.left, hole.cy - ph / 2, idle.right + 92 * d, hole.cy + ph / 2)
-            IslandView.Side.LEFT -> RectF(idle.left - 92 * d, hole.cy - ph / 2, idle.right, hole.cy + ph / 2)
-            IslandView.Side.CENTER -> RectF(idle.left - 56 * d, hole.cy - ph / 2, idle.right + 56 * d, hole.cy + ph / 2)
+            // Only the equalizer is shown, so the pill grows just enough to hold it.
+            IslandView.Side.RIGHT -> RectF(idle.left, hole.cy - ph / 2, idle.right + 44 * d, hole.cy + ph / 2)
+            IslandView.Side.LEFT -> RectF(idle.left - 44 * d, hole.cy - ph / 2, idle.right, hole.cy + ph / 2)
+            IslandView.Side.CENTER -> RectF(idle.left - 40 * d, hole.cy - ph / 2, idle.right + 40 * d, hole.cy + ph / 2)
         }.apply { offset(when { left < 0 -> -left; right > sw -> sw - right; else -> 0f }, 0f) }
         val collapsed = lerpRect(idle, compact, c)
 
@@ -226,5 +322,8 @@ class IslandController(
     private fun lerpRect(a: RectF, b: RectF, f: Float) =
         RectF(lerp(a.left, b.left, f), lerp(a.top, b.top, f), lerp(a.right, b.right, f), lerp(a.bottom, b.bottom, f))
 
-    companion object { const val TAG = "ZedIsland" }
+    companion object {
+        const val TAG = "ZedIsland"
+        const val AUTO_COLLAPSE_MS = 6000L
+    }
 }

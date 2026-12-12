@@ -105,3 +105,20 @@ Realme profile `realme_rmx2170_v1`: status **experimental**, 1 sample. Correctio
 - **Tapping directly on the camera works** (no touch strip needed), and so does tapping the far end of the pill.
 - Player card, pause/play, open-app and collapse all work.
 - In standard mode the overlap remains. The product decision is to use enhanced mode for the music pill. Standard mode keeps the current behaviour until option 2 (pill below the status bar) is decided.
+
+## Round 6: Gestures and spring animation (Realme, enhanced mode)
+
+- **Animation:** all island motion uses `SpringInterpolator` (damped spring, no androidx). Open uses ζ=0.72, a ~3% soft overshoot. Close uses a critically damped spring. An aborted drag uses ζ=0.85. Calibration geometry is cached instead of being re-read every frame, so drags stay smooth.
+- **Music pill shows only the equalizer** (no app icon) and is narrower: camera + 44dp.
+
+| Gesture | Result |
+|---|---|
+| Tap camera / pill | Opens player ✔ |
+| Tap anywhere outside the open card (`FLAG_WATCH_OUTSIDE_TOUCH`) | Closes ✔ |
+| Swipe up on the open card | Card follows the finger, closes on release or fling; springs back if released early ✔ |
+| No touch for 6 s while open | Auto-closes ✔ |
+| Swipe pill left/right/up | Pill shrinks with the finger and hides; music keeps playing ✔ |
+| Pause then play (or playback stops) | Hidden pill comes back ✔ |
+| Pull down on island to open | **Removed.** A downward swipe from the top edge is the system notification-shade gesture; the system cancelled our touch stream |
+
+Note: one adb test swipe landed on YouTube underneath and opened a Play Store page; it was closed with Back, and nothing was installed.
