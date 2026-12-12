@@ -444,17 +444,14 @@ class IslandController(
             IslandView.Side.LEFT -> RectF(idle.left - 172 * d, hole.cy - ph / 2, idle.right, hole.cy + ph / 2)
             IslandView.Side.CENTER -> RectF(idle.left - 100 * d, hole.cy - ph / 2, idle.right + 100 * d, hole.cy + ph / 2)
         }.apply { offset(when { left < 0 -> -left; right > sw -> sw - right; else -> 0f }, 0f) }
-        // Message preview: a taller card with avatar + two lines of text, away from the camera.
+        // Message preview: a full-width card below the status bar, like the player card (nothing draws
+        // over the status bar, and every tap on it is delivered).
         val msgNotice = notice?.message
         val shownNoticeRect = if (msgNotice != null) {
-            val cardW = minOf(sw - 2 * 8 * d, 340 * d)
-            val cardH = if (side == IslandView.Side.CENTER) idle.height() + 52 * d else maxOf(idle.height(), 58 * d)
-            val left = when (side) {
-                IslandView.Side.RIGHT -> idle.left
-                IslandView.Side.LEFT -> idle.right - cardW
-                IslandView.Side.CENTER -> hole.cx - cardW / 2
-            }.coerceIn(8 * d, sw - 8 * d - cardW)
-            RectF(left, idle.top, left + cardW, idle.top + cardH)
+            val mw = minOf(sw - 2 * 8 * d, 360 * d)
+            val mLeft = (hole.cx - mw / 2).coerceIn(8 * d, sw - 8 * d - mw)
+            val mTop = maxOf(cfg.statusBarPx.toFloat(), hole.cy + r) + 6 * d
+            RectF(mLeft, mTop, mLeft + mw, mTop + 68 * d)
         } else noticeRect
         val collapsed = lerpRect(lerpRect(idle, compact, c), shownNoticeRect, k)
 

@@ -167,3 +167,6 @@ Note: one adb test swipe landed on YouTube underneath and opened a Play Store pa
 - **Cannot be done by an app:** hide the other app's banner, or change its notification settings. Dismissing the notification would delete the message from the shade.
 - **Added:** a "Banner" button per app in the message-previews list. It opens that app's system notification settings (`ACTION_APP_NOTIFICATION_SETTINGS`; on Realme: `com.oplus.notificationmanager`, with Lock screen / Banner / Bubble checkboxes) so the user can turn the banner off themselves. Verified for WhatsApp; nothing was changed.
 - **Accessibility service dropping:** it was switched off by `am force-stop` during testing, not by reinstalling (`install -r` kept it enabled). A normal user force-stopping the app will see the same, so onboarding should detect and re-prompt.
+
+### Message card position
+- Message previews now open **below the status bar**, like the player card (full-width card, 68 dp tall, same placement rule: below the lower of the status bar and the camera island). The status-bar clock and icons stay visible. Music and charging pills still sit around the camera. Tap (open app) and swipe (dismiss) verified at the new position.

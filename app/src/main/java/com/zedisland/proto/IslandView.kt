@@ -178,7 +178,7 @@ class IslandView(context: Context, private val onTouch: (MotionEvent) -> Boolean
         if (elapsed < 1f) postInvalidateOnAnimation()
     }
 
-    // ---- message preview: [avatar + app badge]  Title / one-line text, beside (or below) the camera ----
+    // ---- message preview card (below the status bar): [avatar + app badge]  Title / one-line text ----
 
     private val msgTitle = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 14 * dp; isFakeBoldText = true }
     private val msgText = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFB0B0B5.toInt(); textSize = 13 * dp }
@@ -189,13 +189,8 @@ class IslandView(context: Context, private val onTouch: (MotionEvent) -> Boolean
         val a = (255 * alpha).toInt()
         val pad = 14 * dp
         val avatarS = 36 * dp
-        // Content row: beside the camera when it sits at a side, below it when it is centred.
-        val rowLeft: Float; val rowRight: Float; val cy: Float
-        when (side) {
-            Side.RIGHT -> { rowLeft = hole.right + 10 * dp; rowRight = shape.right - pad; cy = shape.centerY() }
-            Side.LEFT -> { rowLeft = shape.left + pad; rowRight = hole.left - 10 * dp; cy = shape.centerY() }
-            Side.CENTER -> { rowLeft = shape.left + pad; rowRight = shape.right - pad; cy = (hole.bottom + shape.bottom) / 2f }
-        }
+        // The card sits below the camera and status bar, so the content row uses the full width.
+        val rowLeft = shape.left + pad; val rowRight = shape.right - pad; val cy = shape.centerY()
         // Avatar: sender photo with a small app badge, or just the app icon.
         rect.set(rowLeft, cy - avatarS / 2, rowLeft + avatarS, cy + avatarS / 2)
         if (m.avatar != null) {
