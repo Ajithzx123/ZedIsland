@@ -90,3 +90,18 @@ Realme profile `realme_rmx2170_v1`: status **experimental**, 1 sample. Correctio
   - 1 physical px steps, with a 3 px toggle.
 - **UX bug fixed:** Save was at the very bottom, partly under the nav bar, so the user's first "save" never happened. It now sits directly under Size.
 - **Realme result:** centre (105,73) px unchanged; diameter **94 px** (31.4 dp), up from 53 px. Profile `realme_rmx2170_v1` updated (still experimental, 1 sample); raw evidence for both rounds kept in the catalog.
+
+## Round 5: Music island (Realme, YouTube)
+
+- `media/MediaSource`: event-driven (active-session listener + a callback on **every** session; no polling). Requires notification access (`media/ZedNotificationListener`).
+- **Bug found and fixed:** the first version only watched the session it had picked. YouTube's session existed as STOPPED, so it was never picked, and its switch to PLAYING went unnoticed. Now every session is watched and any change triggers a re-pick.
+- **YouTube behaviour:** the YouTube app publishes STOPPED with no metadata until it is actually playing. It also stops when it leaves the foreground (free tier). While playing in-app it publishes title + channel, but **no artwork bitmap**, so the island falls back to the player app's icon (needs a `<queries>` launcher entry for Android 11+ package visibility).
+- **Verified:** compact pill appears on play; tap expands the player (art/icon, title, artist, progress with elapsed/remaining); pause, play and next all work (next switched to a new song and the island updated).
+- **Open issue:** in standard (app overlay) mode the status-bar clock and icons draw over the compact pill (status bar is above app overlays). Needs a design decision: enhanced (accessibility) mode, a pill below the status bar, or keeping the pill small.
+
+### Enhanced mode (accessibility overlay), chosen for the music pill
+- Enabled by the user. The standard host stepped aside automatically (one island window, type=a11y).
+- The compact pill draws **above the status bar** and covers the clock, like an iPhone. App icon beside the camera, green equalizer on the right.
+- **Tapping directly on the camera works** (no touch strip needed), and so does tapping the far end of the pill.
+- Player card, pause/play, open-app and collapse all work.
+- In standard mode the overlap remains. The product decision is to use enhanced mode for the music pill. Standard mode keeps the current behaviour until option 2 (pill below the status bar) is decided.

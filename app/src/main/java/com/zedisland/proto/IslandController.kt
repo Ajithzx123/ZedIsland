@@ -13,6 +13,8 @@ import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
 import com.zedisland.proto.calib.Calibration
 import com.zedisland.proto.calib.CalibrationStore
+import com.zedisland.proto.media.MediaInfo
+import com.zedisland.proto.media.MediaSource
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -42,14 +44,20 @@ class IslandController(
     private var added = false // true once wm.addView returned; updateViewLayout is valid from then on
     private var lp: WindowManager.LayoutParams? = null
     private var expanded = false
-    private var t = 0f // 0 = idle over camera, 1 = expanded
+    private var t = 0f // 0 = collapsed, 1 = expanded card
+    private var c = 0f // 0 = idle circle over camera, 1 = now-playing pill
     private var animator: ValueAnimator? = null
+    private var compactAnimator: ValueAnimator? = null
+
+    private var media: MediaInfo? = null
+    private val mediaSource = MediaSource(ctx) { onMedia(it) }
+    val mediaStatus get() = mediaSource.status
 
     private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> view?.post { layout() } }
 
     fun attach() {
         if (view != null) return
-        val v = IslandView(ctx) { toggle() }
+        val v = IslandView(ctx) { x, y -> onTap(x, y) }
         val p = WindowManager.LayoutParams(
             1, 1, windowType,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
@@ -68,27 +76,59 @@ class IslandController(
         added = true
         store.sp.registerOnSharedPreferenceChangeListener(prefListener)
         layout()
+        mediaSource.start()
     }
 
     fun detach() {
-        animator?.cancel()
+        mediaSource.stop()
+        animator?.cancel(); compactAnimator?.cancel()
         store.sp.unregisterOnSharedPreferenceChangeListener(prefListener)
         view?.let { runCatching { wm.removeView(it) } }
         view = null; lp = null; added = false
     }
 
     /** Re-measure (rotation, screen on, calibration change). */
-    fun layout() = apply(t)
+    fun layout() = apply()
 
-    private fun toggle() {
-        expanded = !expanded
-        val from = t; val to = if (expanded) 1f else 0f
+    private fun onTap(x: Float, y: Float) {
+        val v = view ?: return
+        if (!expanded) { setExpanded(true); return }
+        when (v.hitTest(x, y)) {
+            IslandView.Hit.PREV -> mediaSource.previous()
+            IslandView.Hit.PLAY_PAUSE -> mediaSource.playPause()
+            IslandView.Hit.NEXT -> mediaSource.next()
+            IslandView.Hit.OPEN_APP -> { mediaSource.openApp(); setExpanded(false) }
+            IslandView.Hit.OTHER -> setExpanded(false)
+        }
+    }
+
+    private fun setExpanded(e: Boolean) {
+        expanded = e
         animator?.cancel()
-        animator = ValueAnimator.ofFloat(from, to).apply {
-            duration = if (expanded) 420 else 280
-            interpolator = if (expanded) OvershootInterpolator(0.8f) else DecelerateInterpolator()
-            addUpdateListener { apply(it.animatedValue as Float) }
+        animator = ValueAnimator.ofFloat(t, if (e) 1f else 0f).apply {
+            duration = if (e) 420 else 280
+            interpolator = if (e) OvershootInterpolator(0.8f) else DecelerateInterpolator()
+            addUpdateListener { t = it.animatedValue as Float; apply() }
             start()
+        }
+    }
+
+    /** Media started/changed/stopped: morph between idle circle and now-playing pill. */
+    private fun onMedia(m: MediaInfo?) {
+        val wasActive = media != null
+        media = m
+        view?.media = m
+        Log.i(TAG, "media: ${m?.let { "${it.title} — ${it.artist} playing=${it.playing} art=${it.art != null} (${it.packageName})" } ?: "none"}")
+        if (wasActive != (m != null)) {
+            compactAnimator?.cancel()
+            compactAnimator = ValueAnimator.ofFloat(c, if (m != null) 1f else 0f).apply {
+                duration = 380
+                interpolator = if (m != null) OvershootInterpolator(0.6f) else DecelerateInterpolator()
+                addUpdateListener { c = it.animatedValue as Float; apply() }
+                start()
+            }
+        } else {
+            apply() // card height / content changed
         }
     }
 
@@ -96,37 +136,52 @@ class IslandController(
 
     private fun lerp(a: Float, b: Float, f: Float) = a + (b - a) * f
 
-    private fun apply(f: Float) {
-        t = f
+    private fun apply() {
+        val f = t
         val v = view ?: return
         val p = lp ?: return
         val state = Calibration.current(ctx, wm, store)
         val hole = state.hole
         val cfg = state.cfg
+        val sw = cfg.widthPx.toFloat()
 
         // Idle shape: exactly over the camera hole (black on black = invisible).
         val idle = RectF(hole.cx - hole.w / 2, hole.cy - hole.h / 2, hole.cx + hole.w / 2, hole.cy + hole.h / 2)
         val r = hole.h / 2f
 
+        // Now-playing pill: same height as the camera island, grown away from the camera.
+        val side = when {
+            hole.cx < sw * 0.35f -> IslandView.Side.RIGHT
+            hole.cx > sw * 0.65f -> IslandView.Side.LEFT
+            else -> IslandView.Side.CENTER
+        }
+        val ph = maxOf(hole.h, 28 * d)
+        val compact = when (side) {
+            IslandView.Side.RIGHT -> RectF(idle.left, hole.cy - ph / 2, idle.right + 92 * d, hole.cy + ph / 2)
+            IslandView.Side.LEFT -> RectF(idle.left - 92 * d, hole.cy - ph / 2, idle.right, hole.cy + ph / 2)
+            IslandView.Side.CENTER -> RectF(idle.left - 56 * d, hole.cy - ph / 2, idle.right + 56 * d, hole.cy + ph / 2)
+        }.apply { offset(when { left < 0 -> -left; right > sw -> sw - right; else -> 0f }, 0f) }
+        val collapsed = lerpRect(idle, compact, c)
+
         // Expanded card: as wide as allowed, centred on the camera, clamped on-screen.
         val margin = 8 * d
-        val ew = minOf(cfg.widthPx - 2 * margin, 360 * d)
-        val eLeft = (hole.cx - ew / 2).coerceIn(margin, cfg.widthPx - margin - ew)
+        val ew = minOf(sw - 2 * margin, 360 * d)
+        val eLeft = (hole.cx - ew / 2).coerceIn(margin, sw - margin - ew)
         // Opens below the status bar: nothing draws over it and every tap on it is delivered
         // (in app-overlay mode the status bar owns its strip). Still clears the camera island.
         val eTop = maxOf(cfg.statusBarPx.toFloat(), hole.cy + r) + 6 * d
-        val exp = RectF(eLeft, eTop, eLeft + ew, eTop + 150 * d)
+        val eh = if (media != null) 176 * d else 150 * d
+        val exp = RectF(eLeft, eTop, eLeft + ew, eTop + eh)
 
-        val shape = RectF(lerp(idle.left, exp.left, f), lerp(idle.top, exp.top, f),
-                          lerp(idle.right, exp.right, f), lerp(idle.bottom, exp.bottom, f))
+        val shape = lerpRect(collapsed, exp, f)
 
-        // Touch area while idle: at least 48dp wide around the camera; in app-overlay mode it also
-        // reaches 24dp below the status bar, because the status bar eats touches above that.
-        val touchW = maxOf(hole.w, 48 * d)
-        val tLeft = (hole.cx - touchW / 2).coerceIn(0f, cfg.widthPx - touchW)
-        val tBottom = if (needsTouchStrip) maxOf(idle.bottom, cfg.statusBarPx.toFloat()) + 24 * d
-                      else maxOf(idle.bottom, hole.cy + 24 * d)
-        val touch = RectF(tLeft, minOf(idle.top, 0f).coerceAtLeast(0f), tLeft + touchW, tBottom)
+        // Touch area while collapsed: the island span (at least 48dp wide); in app-overlay mode it
+        // also reaches 24dp below the status bar, because the status bar eats touches above that.
+        val touchW = maxOf(collapsed.width(), 48 * d)
+        val tLeft = (collapsed.centerX() - touchW / 2).coerceIn(0f, sw - touchW)
+        val tBottom = if (needsTouchStrip) maxOf(collapsed.bottom, cfg.statusBarPx.toFloat()) + 24 * d
+                      else maxOf(collapsed.bottom, hole.cy + 24 * d)
+        val touch = RectF(tLeft, 0f, tLeft + touchW, tBottom)
 
         val win = RectF(shape).apply { if (f < 1f) union(lerpRect(touch, shape, f)) }
         val w = Rect(win.left.roundToInt(), win.top.roundToInt(), win.right.roundToInt(), win.bottom.roundToInt())
@@ -134,14 +189,18 @@ class IslandController(
         p.x = w.left; p.y = w.top
         p.width = w.width().coerceAtLeast(1); p.height = w.height().coerceAtLeast(1)
         v.shape.set(shape.left - w.left, shape.top - w.top, shape.right - w.left, shape.bottom - w.top)
+        v.hole.set(idle.left - w.left, idle.top - w.top, idle.right - w.left, idle.bottom - w.top)
+        v.side = side
+        v.compactFraction = c
         v.expandedFraction = f
+        v.media = media
         v.calibrate = store.previewing
         v.showTouchArea = store.previewing && f == 0f
         // Not isAttachedToWindow: that is false until the first traversal, which skipped the first layout.
         if (added) wm.updateViewLayout(v, p)
         v.invalidate()
-        if (f == 0f || f == 1f) {
-            Log.i(TAG, "layout t=$f hole=$hole src=${state.resolution.source} ${state.resolution.reason} " +
+        if ((f == 0f || f == 1f) && (c == 0f || c == 1f)) {
+            Log.i(TAG, "layout t=$f c=$c hole=$hole src=${state.resolution.source} ${state.resolution.reason} " +
                 "action=${state.resolution.action} window=$w type=${if (needsTouchStrip) "app" else "a11y"}")
             validate(v, w)
         }

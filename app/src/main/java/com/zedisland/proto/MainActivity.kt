@@ -38,6 +38,7 @@ class MainActivity : Activity() {
             addView(btn("Grant overlay permission") { requestOverlay() })
             addView(row(btn("Start island") { startIsland() },
                         btn("Stop") { stopService(Intent(this@MainActivity, OverlayService::class.java)) }))
+            addView(btn("Music: grant notification access") { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) })
             addView(btn("Enhanced touch (accessibility) settings") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) })
             addView(btn("Check alignment") { startActivity(Intent(this@MainActivity, CalibrationActivity::class.java)) })
             addView(btn("Clear my calibration") { CalibrationStore(this@MainActivity).apply { local = null; acceptedKey = null } })
@@ -57,8 +58,11 @@ class MainActivity : Activity() {
             else -> "stopped"
         }
         status.text = "Overlay permission: ${if (Settings.canDrawOverlays(this)) "GRANTED" else "NOT GRANTED"}\n" +
-            "Mode: $mode\n" + calibrationSummary()
+            "Mode: $mode\nNotification access (music): ${if (hasNotificationAccess()) "GRANTED" else "NOT GRANTED"}\n" + calibrationSummary()
     }
+
+    private fun hasNotificationAccess(): Boolean =
+        (Settings.Secure.getString(contentResolver, "enabled_notification_listeners") ?: "").contains(packageName)
 
     private fun calibrationSummary(): String {
         val st = Calibration.current(this, getSystemService(WINDOW_SERVICE) as WindowManager)
