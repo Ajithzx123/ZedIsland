@@ -34,6 +34,13 @@ class IslandView(context: Context, private val onTouch: (MotionEvent) -> Boolean
     val hole = RectF()
     var side = Side.CENTER
     var compactFraction = 0f
+    /** 0..1 morph into the transient notice pill (charging); [notice] is what it shows. */
+    var noticeFraction = 0f
+    var notice: IslandController.Notice? = null
+    /** Non-null while charging and the persistent ring is enabled: drawn around the camera. */
+    var chargeRing: com.zedisland.proto.power.BatteryInfo? = null
+    var ringFill = 0f   // 0..1 sweep-in / wind-out progress
+    var ringLevel = 0f  // displayed level, animated between battery updates
     var expandedFraction = 0f
     var media: MediaInfo? = null
     var calibrate = false
@@ -64,11 +71,20 @@ class IslandView(context: Context, private val onTouch: (MotionEvent) -> Boolean
         val r = minOf(shape.height() / 2f, 28f * dp)
         canvas.drawRoundRect(shape, r, r, bg)
 
+        // Persistent charging ring (the notice draws its own animated ring while it is showing).
+        val ringInfo = chargeRing
+        if (ringInfo != null && !calibrate && expandedFraction < 0.3f && !(notice != null && noticeFraction > 0.6f)) {
+            val fade = (ringFill * 2f).coerceAtMost(1f) * (1f - expandedFraction / 0.3f)
+            drawLevelRing(canvas, ringLevel, ringFill, fade)
+        }
+
         val m = media
         if (expandedFraction > 0.6f) {
             val a = ((expandedFraction - 0.6f) / 0.4f).coerceIn(0f, 1f)
             if (m != null) drawPlayer(canvas, m, a) else drawPlaceholder(canvas, a)
-        } else if (m != null && compactFraction > 0.6f && expandedFraction < 0.2f) {
+        } else if (notice != null && noticeFraction > 0.6f && expandedFraction < 0.2f) {
+            drawNotice(canvas, notice!!, ((noticeFraction - 0.6f) / 0.4f).coerceIn(0f, 1f))
+        } else if (m != null && compactFraction > 0.6f && expandedFraction < 0.2f && noticeFraction < 0.2f) {
             drawCompact(canvas, m, ((compactFraction - 0.6f) / 0.4f).coerceIn(0f, 1f))
         }
     }
@@ -121,6 +137,71 @@ class IslandView(context: Context, private val onTouch: (MotionEvent) -> Boolean
             drawEqualizer(c, indicatorRight, cy, s, m.playing, alpha)
             if (m.playing) postInvalidateOnAnimation() // bars animate (and time updates) only while visible and playing
         }
+    }
+
+    // ---- charging notice: level ring around the camera, bolt + label, percentage ----
+
+    private val ringTrack = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0x33FFFFFF }
+    private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+    private val pctPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 15 * dp; isFakeBoldText = true }
+    private val boltPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val ringRect = RectF()
+
+    private fun drawNotice(c: Canvas, n: IslandController.Notice, alpha: Float) {
+        val a = (255 * alpha).toInt()
+        val level = n.battery.levelPct.coerceIn(0, 100)
+        val color = levelColor(level)
+        // Ring fills from empty to the level with a spring over ~0.9 s, then drawing stops.
+        val elapsed = (SystemClock.uptimeMillis() - n.startedAt) / 900f
+        drawLevelRing(c, level.toFloat(), SpringInterpolator.SETTLE.getInterpolation(elapsed.coerceIn(0f, 1f)), alpha)
+
+        // Label and percentage on the side away from the camera.
+        val cy = shape.centerY()
+        val label = if (n.kind == com.zedisland.proto.power.BatterySource.Event.FULLY_CHARGED) "Fully charged" else "Charging"
+        val pct = "$level%"
+        clockPaint.alpha = a
+        pctPaint.color = color; pctPaint.alpha = a
+        val baseline = cy - (clockPaint.descent() + clockPaint.ascent()) / 2
+        val pad = 12 * dp
+        val boltW = 9 * dp
+        val labelStart: Float; val pctRight: Float
+        when (side) {
+            Side.LEFT -> { pctRight = hole.left - 8 * dp; labelStart = shape.left + pad }
+            Side.RIGHT -> { labelStart = hole.right + 8 * dp; pctRight = shape.right - pad }
+            Side.CENTER -> { labelStart = shape.left + pad; pctRight = shape.right - pad }
+        }
+        drawBolt(c, labelStart, cy, boltW, color, a)
+        if (side != Side.LEFT) c.drawText(label, labelStart + boltW + 5 * dp, baseline, clockPaint)
+        c.drawText(pct, pctRight - pctPaint.measureText(pct), cy - (pctPaint.descent() + pctPaint.ascent()) / 2, pctPaint)
+        if (elapsed < 1f) postInvalidateOnAnimation()
+    }
+
+    private fun levelColor(level: Int) = if (level < 20) 0xFFFF453A.toInt() else 0xFF30D158.toInt()
+
+    /** Battery level as a ring just inside the island's camera circle. [fill] 0..1 animates the sweep. */
+    private fun drawLevelRing(c: Canvas, levelPct: Float, fill: Float, alpha: Float) {
+        val level = levelPct.coerceIn(0f, 100f)
+        val stroke = 2.5f * dp
+        val r = minOf(hole.width(), hole.height()) / 2f - stroke
+        ringRect.set(hole.centerX() - r, hole.centerY() - r, hole.centerX() + r, hole.centerY() + r)
+        ringTrack.strokeWidth = stroke; ringTrack.alpha = (0x33 * alpha).toInt()
+        ring.strokeWidth = stroke; ring.color = levelColor(level.toInt()); ring.alpha = (255 * alpha).toInt()
+        c.drawArc(ringRect, 0f, 360f, false, ringTrack)
+        c.drawArc(ringRect, -90f, 360f * level / 100f * fill, false, ring)
+    }
+
+    private fun drawBolt(c: Canvas, left: Float, cy: Float, w: Float, color: Int, a: Int) {
+        val h = w * 1.6f; val top = cy - h / 2
+        path.reset()
+        path.moveTo(left + w * 0.62f, top)
+        path.lineTo(left, top + h * 0.56f)
+        path.lineTo(left + w * 0.45f, top + h * 0.56f)
+        path.lineTo(left + w * 0.35f, top + h)
+        path.lineTo(left + w, top + h * 0.42f)
+        path.lineTo(left + w * 0.55f, top + h * 0.42f)
+        path.close()
+        boltPaint.color = color; boltPaint.alpha = a
+        c.drawPath(path, boltPaint)
     }
 
     /** Yellow "AD" chip, right-aligned at [right]. */

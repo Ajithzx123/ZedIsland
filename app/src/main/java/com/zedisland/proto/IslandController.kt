@@ -16,6 +16,8 @@ import com.zedisland.proto.calib.Calibration
 import com.zedisland.proto.calib.CalibrationStore
 import com.zedisland.proto.media.MediaInfo
 import com.zedisland.proto.media.MediaSource
+import com.zedisland.proto.power.BatteryInfo
+import com.zedisland.proto.power.BatterySource
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -49,6 +51,36 @@ class IslandController(
     private var c = 0f // 0 = idle circle over camera, 1 = now-playing pill
     private var animator: ValueAnimator? = null
     private var compactAnimator: ValueAnimator? = null
+
+    // Transient notices (charging): shown over the idle circle / music pill for a few seconds.
+    data class Notice(val kind: BatterySource.Event, val battery: BatteryInfo, val startedAt: Long)
+    private var k = 0f // 0 = no notice, 1 = notice pill fully shown
+    private var notice: Notice? = null
+    private var noticeAnimator: ValueAnimator? = null
+    private val hideNoticeRunnable = Runnable { hideNotice() }
+    private val batterySource = BatterySource(ctx, onState = { onBattery(it) }, onEvent = { ev, info -> showNotice(ev, info) })
+
+    // Persistent charging ring around the camera (setting + long-press to hide until next plug-in).
+    private val settings = IslandSettings(ctx)
+    private var battery: BatteryInfo? = null
+    private var ringHidden = false
+    private val settingsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> view?.post { apply() } }
+
+    // Ring animation: sweeps in from empty when it appears, winds back out when it hides,
+    // and glides between levels. Runs only during those transitions.
+    private var ringShown = false          // current target
+    private var ringFill = 0f              // 0 = hidden, 1 = fully swept in
+    private var ringLevel = 0f             // displayed level (animated)
+    private var ringInfo: BatteryInfo? = null // last info, kept while the ring winds out after unplug
+    private var ringAnimator: ValueAnimator? = null
+    private var levelAnimator: ValueAnimator? = null
+
+    // Long-press
+    private var longPressed = false
+    private val longPress = Runnable {
+        longPressed = true
+        onLongPress()
+    }
 
     private var media: MediaInfo? = null
     /** User swiped the pill away: hidden until playback stops or pauses and plays again. */
@@ -96,11 +128,18 @@ class IslandController(
         store.sp.registerOnSharedPreferenceChangeListener(prefListener)
         layout()
         mediaSource.start()
+        settings.sp.registerOnSharedPreferenceChangeListener(settingsListener)
+        batterySource.start()
 
     }
 
     fun detach() {
         mediaSource.stop()
+        batterySource.stop()
+        settings.sp.unregisterOnSharedPreferenceChangeListener(settingsListener)
+        view?.removeCallbacks(longPress)
+        ringAnimator?.cancel(); levelAnimator?.cancel()
+        noticeAnimator?.cancel(); view?.removeCallbacks(hideNoticeRunnable)
         animator?.cancel(); compactAnimator?.cancel()
         view?.removeCallbacks(autoCollapse)
         store.sp.unregisterOnSharedPreferenceChangeListener(prefListener)
@@ -119,16 +158,25 @@ class IslandController(
             if (expanded && drag == Drag.NONE) { Log.i(TAG, "outside touch: collapse"); setExpanded(false) }
             return true
         }
+        // A visible notice (charging) is dismissed by any tap or swipe on it.
+        if (notice != null && !expanded) {
+            if (e.actionMasked == MotionEvent.ACTION_UP) { Log.i(TAG, "notice dismissed by touch"); hideNotice() }
+            return true
+        }
         // Raw coordinates: the window resizes while dragging, so window-local ones would jump.
         val dx = e.rawX - downX; val dy = e.rawY - downY
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downX = e.rawX; downY = e.rawY; drag = Drag.NONE
+                longPressed = false
+                if (!expanded) v.postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
                 velocity?.recycle(); velocity = VelocityTracker.obtain().also { it.addMovement(e) }
                 v.removeCallbacks(autoCollapse)
             }
             MotionEvent.ACTION_MOVE -> {
                 velocity?.addMovement(e)
+                if (longPressed) return true
+                if (kotlin.math.abs(dx) > slop || kotlin.math.abs(dy) > slop) v.removeCallbacks(longPress)
                 if (drag == Drag.NONE && (kotlin.math.abs(dx) > slop || kotlin.math.abs(dy) > slop)) {
                     val horizontal = kotlin.math.abs(dx) > kotlin.math.abs(dy)
                     drag = when {
@@ -149,6 +197,8 @@ class IslandController(
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                v.removeCallbacks(longPress)
+                if (longPressed) { longPressed = false; drag = Drag.NONE; velocity?.recycle(); velocity = null; return true }
                 velocity?.addMovement(e); velocity?.computeCurrentVelocity(1000)
                 val vx = velocity?.xVelocity ?: 0f; val vy = velocity?.yVelocity ?: 0f
                 velocity?.recycle(); velocity = null
@@ -201,6 +251,96 @@ class IslandController(
             start()
         }
         if (e) scheduleAutoCollapse() else view?.removeCallbacks(autoCollapse)
+    }
+
+    private fun onBattery(info: BatteryInfo) {
+        val wasPlugged = battery?.plugged == true
+        battery = info
+        if (info.plugged && !wasPlugged) ringHidden = false // a hidden ring comes back on the next plug-in
+        apply()
+    }
+
+    /** Ring shown around the camera while charging, unless turned off or hidden by long-press. */
+    private fun chargeRing(): BatteryInfo? =
+        battery?.takeIf { it.plugged && !ringHidden && settings.chargingRing == IslandSettings.ChargingRing.ALWAYS }
+
+    /** Starts the show/hide or level animation when the wanted ring state changes. */
+    private fun updateRing() {
+        val want = chargeRing()
+        if (want != null) {
+            if (ringInfo == null) ringLevel = want.levelPct.toFloat()
+            else if (want.levelPct.toFloat() != ringLevel && levelAnimator?.isRunning != true) {
+                levelAnimator?.cancel()
+                levelAnimator = ValueAnimator.ofFloat(ringLevel, want.levelPct.toFloat()).apply {
+                    duration = 600; interpolator = SpringInterpolator.SETTLE
+                    addUpdateListener { ringLevel = it.animatedValue as Float; view?.invalidate(); pushRing() }
+                    start()
+                }
+            }
+            ringInfo = want
+        }
+        val show = want != null
+        if (show == ringShown) return
+        ringShown = show
+        if (show) ringLevel = want!!.levelPct.toFloat()
+        ringAnimator?.cancel()
+        ringAnimator = ValueAnimator.ofFloat(ringFill, if (show) 1f else 0f).apply {
+            duration = if (show) 900 else 450
+            interpolator = if (show) SpringInterpolator.SETTLE else SpringInterpolator.CLOSE
+            addUpdateListener { ringFill = it.animatedValue as Float; pushRing(); view?.invalidate() }
+            start()
+        }
+        Log.i(TAG, "charging ring: ${if (show) "sweep in" else "wind out"}")
+    }
+
+    private fun pushRing() {
+        val v = view ?: return
+        v.chargeRing = if (ringFill > 0f) ringInfo else null
+        v.ringFill = ringFill
+        v.ringLevel = ringLevel
+    }
+
+    private fun onLongPress() {
+        val v = view ?: return
+        if (battery?.plugged == true && settings.chargingRing == IslandSettings.ChargingRing.ALWAYS) {
+            ringHidden = !ringHidden
+            v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+            Log.i(TAG, "long-press: charging ring ${if (ringHidden) "hidden until next plug-in" else "shown"}")
+            apply()
+        } else {
+            Log.i(TAG, "long-press: nothing to toggle")
+        }
+    }
+
+    private fun showNotice(kind: BatterySource.Event, info: BatteryInfo) {
+        if (expanded || view == null) return // don't interrupt the open player
+        if (settings.chargingRing == IslandSettings.ChargingRing.OFF) return
+        notice = Notice(kind, info, android.os.SystemClock.uptimeMillis())
+        view?.notice = notice
+        animateNotice(1f)
+        view?.removeCallbacks(hideNoticeRunnable)
+        view?.postDelayed(hideNoticeRunnable, NOTICE_MS)
+    }
+
+    private fun hideNotice() {
+        view?.removeCallbacks(hideNoticeRunnable)
+        if (notice == null) return
+        animateNotice(0f) { notice = null; view?.notice = null; apply() }
+    }
+
+    private fun animateNotice(target: Float, end: (() -> Unit)? = null) {
+        noticeAnimator?.cancel()
+        noticeAnimator = ValueAnimator.ofFloat(k, target).apply {
+            duration = if (target == 1f) 520 else 380
+            interpolator = if (target == 1f) SpringInterpolator.OPEN else SpringInterpolator.CLOSE
+            addUpdateListener { k = it.animatedValue as Float; apply() }
+            if (end != null) addListener(object : android.animation.AnimatorListenerAdapter() {
+                private var cancelled = false
+                override fun onAnimationCancel(a: android.animation.Animator) { cancelled = true }
+                override fun onAnimationEnd(a: android.animation.Animator) { if (!cancelled) end() }
+            })
+            start()
+        }
     }
 
     private fun showPill() = media != null && !pillHidden
@@ -259,7 +399,13 @@ class IslandController(
             IslandView.Side.LEFT -> RectF(idle.left - 104 * d, hole.cy - ph / 2, idle.right, hole.cy + ph / 2)
             IslandView.Side.CENTER -> RectF(idle.left - 60 * d, hole.cy - ph / 2, idle.right + 60 * d, hole.cy + ph / 2)
         }.apply { offset(when { left < 0 -> -left; right > sw -> sw - right; else -> 0f }, 0f) }
-        val collapsed = lerpRect(idle, compact, c)
+        // Charging notice pill: wider, grown away from the camera like the music pill.
+        val noticeRect = when (side) {
+            IslandView.Side.RIGHT -> RectF(idle.left, hole.cy - ph / 2, idle.right + 172 * d, hole.cy + ph / 2)
+            IslandView.Side.LEFT -> RectF(idle.left - 172 * d, hole.cy - ph / 2, idle.right, hole.cy + ph / 2)
+            IslandView.Side.CENTER -> RectF(idle.left - 100 * d, hole.cy - ph / 2, idle.right + 100 * d, hole.cy + ph / 2)
+        }.apply { offset(when { left < 0 -> -left; right > sw -> sw - right; else -> 0f }, 0f) }
+        val collapsed = lerpRect(lerpRect(idle, compact, c), noticeRect, k)
 
         // Expanded card: as wide as allowed, centred on the camera, clamped on-screen.
         val margin = 8 * d
@@ -290,6 +436,8 @@ class IslandController(
         v.hole.set(idle.left - w.left, idle.top - w.top, idle.right - w.left, idle.bottom - w.top)
         v.side = side
         v.compactFraction = c
+        v.noticeFraction = k
+        updateRing(); pushRing()
         v.expandedFraction = f
         v.media = media
         v.calibrate = store.previewing
@@ -297,8 +445,8 @@ class IslandController(
         // Not isAttachedToWindow: that is false until the first traversal, which skipped the first layout.
         if (added) wm.updateViewLayout(v, p)
         v.invalidate()
-        if ((f == 0f || f == 1f) && (c == 0f || c == 1f)) {
-            Log.i(TAG, "layout t=$f c=$c hole=$hole src=${state.resolution.source} ${state.resolution.reason} " +
+        if ((f == 0f || f == 1f) && (c == 0f || c == 1f) && (k == 0f || k == 1f)) {
+            Log.i(TAG, "layout t=$f c=$c k=$k hole=$hole src=${state.resolution.source} ${state.resolution.reason} " +
                 "action=${state.resolution.action} window=$w type=${if (needsTouchStrip) "app" else "a11y"}")
             validate(v, w)
         }
@@ -327,5 +475,6 @@ class IslandController(
     companion object {
         const val TAG = "ZedIsland"
         const val AUTO_COLLAPSE_MS = 6000L
+        const val NOTICE_MS = 3500L
     }
 }

@@ -133,3 +133,20 @@ Note: one adb test swipe landed on YouTube underneath and opened a Play Store pa
 - **AdDetector rules:** text markers ("Advertisement", "Sponsored", "Ad"), Spotify `:ad:` media ids, and YouTube "seeking disabled + known duration" (live streams have no duration). The first YouTube rule also required ≤ 90 s and missed the 172 s ad; the limit was removed. 15 unit tests, including the captured cases.
 - **UI during an ad:** pill shows a yellow AD badge and the countdown (2:38 verified); the player shows "AD Advertisement" with "Up next: <video title>".
 - **Unverified:** Spotify / YouTube Music / other players' ad signals (rules are from public patterns, not captured here).
+
+## Round 8: Charging notice (Realme, enhanced mode)
+
+- `power/BatterySource`: sticky `ACTION_BATTERY_CHANGED` only (no polling). It emits **plugged in** (unplugged → plugged) and **fully charged** (reached full while plugged, once per plug). Starting the island does not trigger a notice.
+- Notice pill: grows from the camera for 3.5 s, then springs back to the circle or the music pill. Content: a level ring around the camera that fills with a spring (~0.9 s, then drawing stops), a bolt with "Charging" / "Fully charged", and the percentage. Green normally, red below 20%. Tap or swipe dismisses it early. It is not shown while the player card is open.
+- Tested with `adb shell dumpsys battery` simulation (then `dumpsys battery reset`): plug-in at 43% ✔, fully charged at 100% ✔, plug-in at 12% shows red ✔, tap dismiss ✔, auto-hide after 3.5 s ✔.
+- **To check by eye with a real cable:** whether the ring sits in the visible margin around the camera or partly under the lens (screenshots cannot show the physical hole).
+
+### Persistent charging ring
+- While plugged in, the level ring stays around the camera (also inside the music pill). It hides while the player is open, and redraws only when the level changes (deduplicated `ACTION_BATTERY_CHANGED`).
+- **Long-press** the island toggles the ring (haptic tick); a hidden ring returns on the next plug-in. Long-press never opens the player.
+- **Setting "Charging ring":** Always while charging (default) / Only when plugging in (3.5 s notice only) / Off (no charging UI).
+- Verified on Realme over USB at 44%: ring shown, long-press hide/show, "Only when plugging in" removes it, back to Always restores it.
+
+### Charging ring animation
+- Every show/hide animates: sweep in from empty to the level with a spring and fade (900 ms), wind out to empty and fade (450 ms). Triggers verified on device: long-press hide/show, unplug, plug-in. Level changes glide between values (600 ms spring) instead of jumping (60% → 85% verified).
+- Animations run only during transitions; nothing is drawn per frame in between. Screen recording is unavailable over adb on ColorOS, so verified with burst screenshots (second row showed the spring overshoot past the level and settle).

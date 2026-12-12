@@ -40,6 +40,12 @@ class MainActivity : Activity() {
                         btn("Stop") { stopService(Intent(this@MainActivity, OverlayService::class.java)) }))
             addView(btn("Music: grant notification access") { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) })
             addView(btn("Enhanced touch (accessibility) settings") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) })
+            addView(btn("Charging ring: ${IslandSettings(this@MainActivity).chargingRing.label}") {}.also { b ->
+                b.setOnClickListener {
+                    val st = IslandSettings(this@MainActivity); st.cycleChargingRing()
+                    b.text = "Charging ring: ${st.chargingRing.label}"
+                }
+            })
             addView(btn("Check alignment") { startActivity(Intent(this@MainActivity, CalibrationActivity::class.java)) })
             addView(btn("Clear my calibration") { CalibrationStore(this@MainActivity).apply { local = null; acceptedKey = null } })
             addView(row(btn("Test kill switch: disable Realme profile") { writeRemote(true) },
