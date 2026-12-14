@@ -72,6 +72,15 @@ class SettingsScreen extends GetView<IslandController> {
                 onTap: controller.openCalibration,
               ),
             ),
+            const SizedBox(height: 10),
+            Card(
+              child: ListTile(
+                title: const Text('Align manually', style: TextStyle(fontWeight: FontWeight.w600)),
+                subtitle: const Text('Drag the island onto your camera', style: TextStyle(color: ZedColors.muted)),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => controller.openCalibration(manual: true),
+              ),
+            ),
             const SectionTitle('Gestures'),
             const Card(
               child: Padding(

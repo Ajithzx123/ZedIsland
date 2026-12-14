@@ -78,7 +78,8 @@ class IslandController extends GetxController with WidgetsBindingObserver {
   Future<void> openPermission(PermissionKind k) => repo.openPermissionSettings(k);
   Future<void> requestPostNotifications() => repo.requestPostNotifications();
   /// Opens the Flutter alignment screen (the real island previews the changes live).
-  void openCalibration() => Get.toNamed('/calibration');
+  /// [manual] skips the "does it look right?" review and goes straight to moving the island by hand.
+  void openCalibration({bool manual = false}) => Get.toNamed('/calibration', arguments: {'manual': manual});
 
   @override
   void onClose() {

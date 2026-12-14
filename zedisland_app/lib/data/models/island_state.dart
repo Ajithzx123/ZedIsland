@@ -59,6 +59,9 @@ class CalibrationInfo {
 
   bool get needsCheck => action == 'ASK_CHECK';
 
+  /// Android's placement was never confirmed by the user and they have not saved their own.
+  bool get unconfirmed => (action == 'ASK_CHECK' || action == 'START_OFFER_CHECK') && source != 'LOCAL';
+
   factory CalibrationInfo.fromMap(Map<dynamic, dynamic>? m) => CalibrationInfo(
         source: (m?['source'] ?? '') as String,
         action: (m?['action'] ?? '') as String,

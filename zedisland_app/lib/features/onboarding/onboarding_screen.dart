@@ -121,6 +121,10 @@ class OnboardingScreen extends GetView<OnboardingController> {
             const SizedBox(height: 10),
             OutlinedButton(onPressed: controller.island.openCalibration, child: const Text('Check alignment anyway')),
           ],
+          TextButton(
+            onPressed: () => controller.island.openCalibration(manual: true),
+            child: const Text('Align manually'),
+          ),
         ]);
       case OnboardingStep.done:
         return FilledButton(onPressed: controller.finish, child: const Text('Start the island'));

@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 
 import '../../app/theme/app_theme.dart';
@@ -14,6 +16,35 @@ class CalibrationScreen extends GetView<CalibrationController> {
 
   @override
   Widget build(BuildContext context) {
+    return Obx(() => PopScope(
+          // Leaving with unsaved changes asks first, so an aligned position is never lost by accident.
+          canPop: !controller.adjusting,
+          onPopInvokedWithResult: (didPop, _) async {
+            if (didPop) return;
+            final choice = await showDialog<String>(
+              context: context,
+              builder: (ctx) => AlertDialog(
+                title: const Text('Save this position?'),
+                content: const Text('You moved the island. Save it so it stays on your camera.'),
+                actions: [
+                  TextButton(onPressed: () => Navigator.pop(ctx, 'discard'), child: const Text('Discard')),
+                  TextButton(onPressed: () => Navigator.pop(ctx, 'keep'), child: const Text('Keep editing')),
+                  FilledButton(
+                    style: FilledButton.styleFrom(minimumSize: const Size(88, 44)),
+                    onPressed: () => Navigator.pop(ctx, 'save'),
+                    child: const Text('Save'),
+                  ),
+                ],
+              ),
+            );
+            if (choice == 'save') await controller.save();
+            if (choice == 'discard') controller.discardAndClose();
+          },
+          child: _scaffold(context),
+        ));
+  }
+
+  Widget _scaffold(BuildContext context) {
     return Scaffold(
       body: SafeArea(
         bottom: false,
@@ -62,8 +93,8 @@ class _Pointer extends StatelessWidget {
           const SizedBox(height: 8),
           Text(
             adjusting
-                ? 'Move the red circle until your camera sits in the middle, then make it just big enough to show a thin red ring all the way round.'
-                : 'Look at the red circle at the top of your screen. Your camera should have a thin red ring around it, the same on every side.',
+                ? 'Drag the colourful circle until your camera sits in the middle, then make it just big enough to show a thin coloured ring all the way round. Tap Save when it looks right.'
+                : 'Look at the colourful, turning circle at the top of your screen. Your camera should have a thin coloured ring around it, the same on every side.',
             style: const TextStyle(color: ZedColors.muted, height: 1.45, fontSize: 15),
           ),
         ],
@@ -97,7 +128,11 @@ class _AdjustCard extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.all(18),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const _Label('Move'),
+            const _Label('Drag to move'),
+            const SizedBox(height: 10),
+            _DragPad(c: c),
+            const SizedBox(height: 22),
+            const _Label('Fine tune'),
             const SizedBox(height: 10),
             Center(child: _DPad(c: c)),
             const SizedBox(height: 22),
@@ -152,6 +187,46 @@ class _AdjustCard extends StatelessWidget {
           ]),
         ),
       );
+}
+
+/// Drag anywhere in the pad to move the island under your finger, 1:1 (the red circle follows live).
+class _DragPad extends StatelessWidget {
+  const _DragPad({required this.c});
+  final CalibrationController c;
+
+  @override
+  Widget build(BuildContext context) {
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    // The pad sits inside a vertically scrolling list: an eager recognizer claims the touch at once so
+    // the list never scrolls while the user is moving the island. Movement comes from raw pointer events.
+    return Listener(
+      onPointerMove: (e) => c.dragPx(e.delta.dx * dpr, e.delta.dy * dpr),
+      onPointerUp: (_) => HapticFeedback.lightImpact(),
+      child: RawGestureDetector(
+        behavior: HitTestBehavior.opaque,
+        gestures: {
+          EagerGestureRecognizer: GestureRecognizerFactoryWithHandlers<EagerGestureRecognizer>(
+            EagerGestureRecognizer.new,
+            (_) {},
+          ),
+        },
+        child: Container(
+          height: 130,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: ZedColors.surface2,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: ZedColors.border),
+          ),
+          child: Column(mainAxisSize: MainAxisSize.min, children: const [
+            Icon(Icons.open_with_rounded, color: ZedColors.accent, size: 30),
+            SizedBox(height: 8),
+            Text('Drag here to move the circle', style: TextStyle(color: ZedColors.muted, fontSize: 13)),
+          ]),
+        ),
+      ),
+    );
+  }
 }
 
 class _DPad extends StatelessWidget {

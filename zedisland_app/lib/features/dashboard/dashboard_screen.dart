@@ -78,6 +78,14 @@ class DashboardScreen extends GetView<IslandController> {
               trailing: const Icon(Icons.chevron_right_rounded, color: ZedColors.muted),
               onTap: controller.openCalibration,
             ),
+            const SizedBox(height: 10),
+            _FeatureTile(
+              icon: Icons.open_with_rounded,
+              title: 'Align manually',
+              subtitle: 'Drag the island onto your camera',
+              trailing: const Icon(Icons.chevron_right_rounded, color: ZedColors.muted),
+              onTap: () => controller.openCalibration(manual: true),
+            ),
           ],
         );
       }),
@@ -90,6 +98,21 @@ class DashboardScreen extends GetView<IslandController> {
       if (controller.error.value != null) {
         Get.snackbar('Island', controller.error.value!, snackPosition: SnackPosition.BOTTOM);
         Get.toNamed('/permissions');
+      } else if (controller.state.value.calibration.unconfirmed && Get.context != null) {
+        final align = await Get.dialog<bool>(AlertDialog(
+          title: const Text('Align the island?'),
+          content: const Text(
+              'A colourful ring is turning round your camera. If it is not centred on it, align it by hand. Your position is saved on this phone.'),
+          actions: [
+            TextButton(onPressed: () => Get.back(result: false), child: const Text('Later')),
+            FilledButton(
+              style: FilledButton.styleFrom(minimumSize: const Size(140, 44)),
+              onPressed: () => Get.back(result: true),
+              child: const Text('Align manually'),
+            ),
+          ],
+        ));
+        if (align == true) controller.openCalibration(manual: true);
       }
     } else {
       await controller.stopIsland();
@@ -121,13 +144,13 @@ class DashboardScreen extends GetView<IslandController> {
         },
       ));
     }
-    if (s.calibration.needsCheck) {
+    if (s.calibration.unconfirmed) {
       add(_Alert(
         color: ZedColors.accent,
-        title: 'Check the camera alignment',
-        body: 'We are not sure where your camera is. This takes a few seconds.',
-        action: 'Check',
-        onTap: controller.openCalibration,
+        title: 'Line the island up with your camera',
+        body: 'On a dark screen it is hard to see where the island sits. Align it by hand: it takes a few seconds and the position is saved on this phone.',
+        action: 'Align manually',
+        onTap: () => controller.openCalibration(manual: true),
       ));
     }
     return out;

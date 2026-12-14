@@ -45,7 +45,8 @@ void main() {
   testWidgets('dashboard: alignment alert appears only when a check is needed', (t) async {
     await pump(t, const DashboardScreen(),
         FakeIslandRepository(stateWith(permissions: const PermissionStates(overlay: true), action: 'ASK_CHECK')));
-    expect(find.text('Check the camera alignment'), findsOneWidget);
+    expect(find.text('Line the island up with your camera'), findsOneWidget);
+    expect(find.text('Align manually'), findsWidgets);
     await t.pumpWidget(const SizedBox());
   });
 

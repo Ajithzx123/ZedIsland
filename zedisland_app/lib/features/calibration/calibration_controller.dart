@@ -9,9 +9,11 @@ import '../../data/repositories/island_repository.dart';
 /// Drives the alignment screen. Every change goes to the native session, which moves the real island
 /// instantly; the snapshot it returns is only used to show numbers.
 class CalibrationController extends GetxController {
-  CalibrationController(this.repo);
+  CalibrationController(this.repo, {this.manual = false});
 
   final IslandRepository repo;
+  /// Opened from "Align manually": skip the review question and start in adjust mode.
+  final bool manual;
   final snapshot = Rxn<CalibrationSnapshot>();
   final coarse = false.obs; // 1 px steps, or 4 px
   final showShape = false.obs; // separate width/height for non-round cameras
@@ -24,7 +26,33 @@ class CalibrationController extends GetxController {
   @override
   void onInit() {
     super.onInit();
-    _run(() async => snapshot.value = await repo.calibrationBegin());
+    _run(() async {
+      snapshot.value = await repo.calibrationBegin();
+      if (manual) snapshot.value = await repo.calibrationAdjust();
+    });
+  }
+
+  // Drag-to-move: finger movement arrives faster than native round trips, so whole pixels are
+  // accumulated and flushed one batch at a time (the fraction carries over).
+  double _dragX = 0, _dragY = 0;
+  bool _flushing = false;
+
+  /// Moves the island by a finger drag, in physical pixels.
+  void dragPx(double dx, double dy) {
+    _dragX += dx;
+    _dragY += dy;
+    if (!_flushing) _flush();
+  }
+
+  Future<void> _flush() async {
+    _flushing = true;
+    while (_dragX.abs() >= 1 || _dragY.abs() >= 1) {
+      final x = _dragX.truncateToDouble(), y = _dragY.truncateToDouble();
+      _dragX -= x;
+      _dragY -= y;
+      await _run(() async => snapshot.value = await repo.calibrationNudge(dx: x, dy: y));
+    }
+    _flushing = false;
   }
 
   /// Calls are serialized so quick taps always reach native in order.
@@ -61,6 +89,9 @@ class CalibrationController extends GetxController {
       Get.snackbar('Saved', 'Your island position is saved on this phone.', snackPosition: SnackPosition.BOTTOM);
     }
   }
+
+  /// Leave without saving: the native session drops the draft when the screen closes.
+  void discardAndClose() => _close();
 
   void _close() {
     if (Get.key.currentState?.canPop() ?? false) Get.back(result: true);

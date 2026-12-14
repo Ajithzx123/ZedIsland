@@ -4,7 +4,7 @@ import '../../app/theme/app_theme.dart';
 
 enum RingKind { good, tooSmall, offCentre }
 
-/// Close-up of a camera hole with the red circle behind it, showing what the user should look for.
+/// Close-up of a camera hole with the coloured circle behind it, showing what the user should look for.
 class RingGuide extends StatelessWidget {
   const RingGuide({super.key, required this.kind});
   final RingKind kind;
@@ -14,8 +14,8 @@ class RingGuide extends StatelessWidget {
     final good = kind == RingKind.good;
     final (label, sub) = switch (kind) {
       RingKind.good => ('Right', 'Thin, even ring'),
-      RingKind.tooSmall => ('Too small', 'No red at all'),
-      RingKind.offCentre => ('Off centre', 'Red on one side'),
+      RingKind.tooSmall => ('Too small', 'No colour at all'),
+      RingKind.offCentre => ('Off centre', 'Colour on one side'),
     };
     return Column(children: [
       Container(
@@ -49,7 +49,14 @@ class _RingPainter extends CustomPainter {
     const hole = 17.0;
     final redR = switch (kind) { RingKind.good => hole + 5, RingKind.tooSmall => hole - 3, RingKind.offCentre => hole + 5 };
     final redC = kind == RingKind.offCentre ? c + const Offset(-6, 0) : c;
-    canvas.drawCircle(redC, redR, Paint()..color = const Color(0xFFFF3B30));
+    canvas.drawCircle(
+      redC,
+      redR,
+      Paint()
+        ..shader = const SweepGradient(
+          colors: [Color(0xFF4285F4), Color(0xFFEA4335), Color(0xFFFBBC05), Color(0xFF34A853), Color(0xFF4285F4)],
+        ).createShader(Rect.fromCircle(center: redC, radius: redR)),
+    );
     canvas.drawCircle(c, hole, Paint()..color = Colors.black); // the camera hole is black
     canvas.drawCircle(c, 6, Paint()..color = const Color(0xFF1B2433)); // lens
     canvas.drawCircle(c + const Offset(-2, -2), 1.6, Paint()..color = Colors.white24);

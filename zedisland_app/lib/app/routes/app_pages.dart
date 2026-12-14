@@ -27,7 +27,8 @@ class AppPages {
       name: '/calibration',
       page: () => const CalibrationScreen(),
       binding: BindingsBuilder(() {
-        Get.put(CalibrationController(Get.find<IslandRepository>()));
+        final args = Get.arguments;
+        Get.put(CalibrationController(Get.find<IslandRepository>(), manual: args is Map && args['manual'] == true));
       }),
     ),
     GetPage(name: '/permissions', page: () => const PermissionCenterScreen()),

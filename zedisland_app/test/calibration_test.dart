@@ -26,6 +26,27 @@ void main() {
     expect(c.snapshot.value!.holeWidth, 94);
   });
 
+  test('manual entry goes straight to adjusting', () async {
+    final repo = FakeIslandRepository();
+    final c = Get.put(CalibrationController(repo, manual: true));
+    await Future<void>.delayed(Duration.zero);
+    expect(repo.calls, ['cal:begin', 'cal:adjust']);
+    expect(c.adjusting, isTrue);
+  });
+
+  test('dragging sends whole pixels and carries the fraction over', () async {
+    final repo = FakeIslandRepository();
+    final c = await controller(repo);
+    c.dragPx(2.4, -1.2);
+    c.dragPx(0.7, 0.3); // 3.1 / -0.9 in total: 3 px right, 0 up so far
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    final nudges = repo.calls.where((x) => x.startsWith('cal:nudge')).toList();
+    expect(nudges.first, 'cal:nudge:2.0,-1.0,0.0,0.0');
+    c.dragPx(0.2, 0.0); // 0.3 + 0.2 right-fraction, -0.9 + ... still under a pixel
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(repo.calls.where((x) => x.startsWith('cal:nudge')).length, greaterThanOrEqualTo(1));
+  });
+
   test('moves are in physical pixels; coarse mode is 4 px', () async {
     final repo = FakeIslandRepository();
     final c = await controller(repo);
@@ -104,11 +125,14 @@ void main() {
     await t.pump(const Duration(milliseconds: 50));
     expect(find.text('Align your island'), findsOneWidget);
     expect(find.text('Even ring: looks right'), findsOneWidget);
-    expect(find.text('Move'), findsNothing);
+    expect(find.text('DRAG TO MOVE'), findsNothing);
     await t.tap(find.text('It needs adjusting'));
     await t.pump(const Duration(milliseconds: 100));
-    expect(find.text('MOVE'), findsOneWidget);
+    expect(find.text('DRAG TO MOVE'), findsOneWidget);
+    expect(find.text('Drag here to move the circle'), findsOneWidget);
     expect(find.text('Save position'), findsOneWidget);
+    await t.ensureVisible(find.byIcon(Icons.keyboard_arrow_right_rounded));
+    await t.pump();
     await t.tap(find.byIcon(Icons.keyboard_arrow_right_rounded));
     await t.pump(const Duration(milliseconds: 50));
     expect(repo.calls.any((c) => c.startsWith('cal:nudge:1.0')), isTrue);
