@@ -26,8 +26,8 @@ class SpringInterpolator(private val damping: Float, private val omega: Float = 
     }
 
     companion object {
-        val OPEN = SpringInterpolator(0.72f)
-        val CLOSE = SpringInterpolator(1f, 10f)
-        val SETTLE = SpringInterpolator(0.85f) // spring back after an aborted drag
+        val OPEN = SpringInterpolator(Motion.DAMPING_OPEN)
+        val CLOSE = SpringInterpolator(Motion.DAMPING_CLOSE, 10f)
+        val SETTLE = SpringInterpolator(Motion.DAMPING_SETTLE) // spring back after an aborted drag
     }
 }

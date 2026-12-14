@@ -1,5 +1,6 @@
 package com.zedisland.island
 
+import android.animation.ArgbEvaluator
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
@@ -8,8 +9,10 @@ import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
+import android.graphics.SweepGradient
 import android.os.SystemClock
 import android.text.TextPaint
 import android.text.TextUtils
@@ -45,31 +48,75 @@ class IslandView(context: Context, private val onTouch: (MotionEvent) -> Boolean
     var media: MediaInfo? = null
     var calibrate = false
     var showTouchArea = false
+    /** Where touches are taken (screen pixels); drawn green while calibrating. */
+    val touchRect = RectF()
+    /** 0..1 visibility of the rotating halo around the camera (intro animation). */
+    var halo = 0f
+    /** Control currently under the finger in the expanded player (drawn pressed-in). */
+    var pressedHit = Hit.OTHER
+        set(value) { if (field != value) { field = value; invalidate() } }
+    private var tint = AlbumPalette.DEFAULT // displayed accent, eases toward the art's colour
 
     private val dp = resources.displayMetrics.density
     private val bg = Paint(Paint.ANTI_ALIAS_FLAG)
     private val touchPaint = Paint().apply { color = 0x3300FF00 }
     private val white = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
     private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x40FFFFFF }
-    private val accent = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF34C759.toInt() } // equalizer
+    private val accent = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = AlbumPalette.DEFAULT } // equalizer + progress, tinted by the art
     private val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 16 * dp; isFakeBoldText = true }
     private val subPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFAAAAAA.toInt(); textSize = 13 * dp }
     private val timePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF888888.toInt(); textSize = 11 * dp }
     private val artPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val placeholderArt = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF333333.toInt() }
     private val path = Path()
+    private val shapePath = Path()
+    private val glow = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val argb = ArgbEvaluator()
+    private val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+    private val sweepMatrix = Matrix()
+    private var sweep: SweepGradient? = null
+    private var sweepCx = Float.NaN; private var sweepCy = Float.NaN
 
     // Expanded player layout (computed in onDraw, reused for hit testing).
     private val artRect = RectF(); private val prevC = RectF(); private val playC = RectF(); private val nextC = RectF()
     private val textArea = RectF()
 
     override fun onDraw(canvas: Canvas) {
-        if (showTouchArea) canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), touchPaint)
+        if (showTouchArea) canvas.drawRect(touchRect, touchPaint)
         val idleish = expandedFraction == 0f && compactFraction == 0f
         // Must match the camera exactly: pure opaque black (red while calibrating).
-        bg.color = if (calibrate && idleish) Color.RED else Color.BLACK
-        val r = minOf(shape.height() / 2f, 28f * dp)
-        canvas.drawRoundRect(shape, r, r, bg)
+        val aligning = calibrate && idleish
+        bg.color = Color.BLACK
+        bg.shader = if (aligning) rotatingSweep(shape.centerX(), shape.centerY()) else null
+        val e = expandedFraction.coerceIn(0f, 1f)
+        // Cards below the camera fade from black to charcoal (staying black while they still cover the
+        // camera, so there is never a seam there); the camera-hugging pill and idle circle stay pure black.
+        val msgNotice = notice?.message != null
+        val mix = (((if (msgNotice) maxOf(e, noticeFraction) else e) - 0.3f) / 0.7f).coerceIn(0f, 1f)
+        if (!aligning && mix > 0f) {
+            val card = if (msgNotice || media == null) Motion.CARD_COLOR else argb.evaluate(Motion.CARD_TINT_MIX, Motion.CARD_COLOR, tint) as Int
+            bg.color = argb.evaluate(mix, Color.BLACK, card) as Int
+        }
+        val r = minOf(shape.height() / 2f, (Motion.RADIUS_COMPACT_DP + (Motion.RADIUS_EXPANDED_DP - Motion.RADIUS_COMPACT_DP) * e) * dp)
+        if (e > 0f) {
+            buildSmoothRect(shapePath, shape, r * (1f + (Motion.CORNER_SMOOTHING - 1f) * e))
+            canvas.drawPath(shapePath, bg)
+        } else {
+            shapePath.rewind()
+            canvas.drawRoundRect(shape, r, r, bg)
+        }
+
+        if (aligning) postInvalidateOnAnimation() // the colours keep turning while the user lines it up
+        else if (halo > 0f && idleish && !calibrate) drawHalo(canvas)
+
+        // Ease the accent toward the current art's colour.
+        val target = AlbumPalette.accentOf(media?.art)
+        if (tint != target) {
+            tint = argb.evaluate(0.14f, tint, target) as Int
+            if (colorDistance(tint, target) < 6) tint = target
+            postInvalidateOnAnimation()
+        }
+        accent.color = tint
 
         // Persistent charging ring (the notice draws its own animated ring while it is showing).
         val ringInfo = chargeRing
@@ -79,14 +126,114 @@ class IslandView(context: Context, private val onTouch: (MotionEvent) -> Boolean
         }
 
         val m = media
-        if (expandedFraction > 0.6f) {
-            val a = ((expandedFraction - 0.6f) / 0.4f).coerceIn(0f, 1f)
-            if (m != null) drawPlayer(canvas, m, a) else drawPlaceholder(canvas, a)
-        } else if (notice != null && noticeFraction > 0.6f && expandedFraction < 0.2f) {
-            drawNotice(canvas, notice!!, ((noticeFraction - 0.6f) / 0.4f).coerceIn(0f, 1f))
-        } else if (m != null && compactFraction > 0.6f && expandedFraction < 0.2f && noticeFraction < 0.2f) {
-            drawCompact(canvas, m, ((compactFraction - 0.6f) / 0.4f).coerceIn(0f, 1f))
+        if (expandedFraction > Motion.CONTENT_START) {
+            val a = ((expandedFraction - Motion.CONTENT_START) / (1f - Motion.CONTENT_START)).coerceIn(0f, 1f)
+            // Content grows out of the island's top edge and is clipped to its outline.
+            val save = canvas.save()
+            if (!shapePath.isEmpty) canvas.clipPath(shapePath)
+            val sc = Motion.CONTENT_SCALE_FROM + (1f - Motion.CONTENT_SCALE_FROM) * a
+            // Everything grows out of the camera, not out of the card's own middle.
+            revealClip(canvas, a)
+            canvas.scale(sc, sc, hole.centerX(), shape.top)
+            if (m != null) { drawGlow(canvas, a); drawPlayer(canvas, m, a) } else drawPlaceholder(canvas, a)
+            canvas.restoreToCount(save)
+        } else if (notice != null && noticeFraction > CONTENT_IN && expandedFraction < 0.2f) {
+            val a = ((noticeFraction - CONTENT_IN) / (1f - CONTENT_IN)).coerceIn(0f, 1f)
+            val save = canvas.save(); revealFromCamera(canvas, a)
+            drawNotice(canvas, notice!!, a)
+            canvas.restoreToCount(save)
+        } else if (m != null && compactFraction > CONTENT_IN && expandedFraction < 0.2f && noticeFraction < 0.2f) {
+            val a = ((compactFraction - CONTENT_IN) / (1f - CONTENT_IN)).coerceIn(0f, 1f)
+            val save = canvas.save(); revealFromCamera(canvas, a)
+            drawCompact(canvas, m, a)
+            canvas.restoreToCount(save)
         }
+    }
+
+    /** Google-coloured sweep gradient centred on [cx],[cy], turning once every HALO_ROTATION_MS. */
+    private fun rotatingSweep(cx: Float, cy: Float): SweepGradient {
+        var s = sweep
+        if (s == null || cx != sweepCx || cy != sweepCy) {
+            s = SweepGradient(cx, cy, Motion.HALO_COLORS, null); sweep = s; sweepCx = cx; sweepCy = cy
+        }
+        val deg = (SystemClock.uptimeMillis() % Motion.HALO_ROTATION_MS.toLong()) / Motion.HALO_ROTATION_MS * 360f
+        sweepMatrix.setRotate(deg, cx, cy)
+        s.setLocalMatrix(sweepMatrix)
+        return s
+    }
+
+    /** A thin rotating ring just outside the camera, with a soft wider glow under it. */
+    private fun drawHalo(c: Canvas) {
+        val cx = hole.centerX(); val cy = hole.centerY()
+        val r = minOf(hole.width(), hole.height()) / 2f + 3.5f * dp
+        haloPaint.shader = rotatingSweep(cx, cy)
+        val a = halo.coerceIn(0f, 1f)
+        haloPaint.strokeWidth = 7 * dp; haloPaint.alpha = (70 * a).toInt()
+        c.drawCircle(cx, cy, r, haloPaint)
+        haloPaint.strokeWidth = 2.6f * dp; haloPaint.alpha = (255 * a).toInt()
+        c.drawCircle(cx, cy, r, haloPaint)
+        postInvalidateOnAnimation()
+    }
+
+    /** Pill content starts appearing at this fraction of the morph (earlier = no empty pill). */
+    private val CONTENT_IN = 0.3f
+
+    private fun smooth(a: Float) = a * a * (3 - 2 * a)
+
+    /** Clips to a band that opens outward from the camera's x, so content is uncovered from there. */
+    private fun revealClip(c: Canvas, a: Float) {
+        val e = smooth(a.coerceIn(0f, 1f))
+        val cx = hole.centerX()
+        c.clipRect(cx + (shape.left - cx) * e, shape.top, cx + (shape.right - cx) * e, shape.bottom)
+    }
+
+    /**
+     * Pill/notice content comes out of the camera: camera at the left edge -> slides out to the right,
+     * at the right edge -> slides out to the left, in the middle -> opens symmetrically and scales up.
+     */
+    private fun revealFromCamera(c: Canvas, a: Float) {
+        val e = smooth(a.coerceIn(0f, 1f))
+        revealClip(c, a)
+        when (side) {
+            Side.RIGHT -> c.translate(-(1f - e) * Motion.REVEAL_SLIDE_DP * dp, 0f)  // camera on the left
+            Side.LEFT -> c.translate((1f - e) * Motion.REVEAL_SLIDE_DP * dp, 0f)    // camera on the right
+            Side.CENTER -> {
+                val s = Motion.REVEAL_CENTER_SCALE + (1f - Motion.REVEAL_CENTER_SCALE) * e
+                c.scale(s, s, hole.centerX(), hole.centerY())
+            }
+        }
+    }
+
+    private fun colorDistance(a: Int, b: Int) =
+        abs(Color.red(a) - Color.red(b)) + abs(Color.green(a) - Color.green(b)) + abs(Color.blue(a) - Color.blue(b))
+
+    /** Soft art-coloured light from the artwork corner: one radial gradient, no blur (cheap on the GPU). */
+    private fun drawGlow(c: Canvas, a: Float) {
+        val cx = shape.left + 18 * dp + 32 * dp; val cy = shape.top + 18 * dp + 32 * dp
+        val alpha = (0x55 * a).toInt()
+        glow.shader = RadialGradient(cx, cy, shape.width() * 0.75f,
+            Color.argb(alpha, Color.red(tint), Color.green(tint), Color.blue(tint)), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+        c.drawRect(shape, glow)
+    }
+
+    /**
+     * Rounded rectangle with continuous-curvature corners: each corner starts [extIn] from the
+     * corner point (larger than a plain radius), so the edge flows into the curve with no joint.
+     */
+    private fun buildSmoothRect(out: Path, rc: RectF, extIn: Float) {
+        val ext = minOf(extIn, rc.width() / 2f, rc.height() / 2f)
+        val k = 0.30f * ext // control offset from the corner point
+        out.rewind()
+        out.moveTo(rc.left + ext, rc.top)
+        out.lineTo(rc.right - ext, rc.top)
+        out.cubicTo(rc.right - k, rc.top, rc.right, rc.top + k, rc.right, rc.top + ext)
+        out.lineTo(rc.right, rc.bottom - ext)
+        out.cubicTo(rc.right, rc.bottom - k, rc.right - k, rc.bottom, rc.right - ext, rc.bottom)
+        out.lineTo(rc.left + ext, rc.bottom)
+        out.cubicTo(rc.left + k, rc.bottom, rc.left, rc.bottom - k, rc.left, rc.bottom - ext)
+        out.lineTo(rc.left, rc.top + ext)
+        out.cubicTo(rc.left, rc.top + k, rc.left + k, rc.top, rc.left + ext, rc.top)
+        out.close()
     }
 
     // ---- compact pill: [camera] time ... equalizer (or AD badge), laid out away from the camera ----
@@ -296,7 +443,8 @@ class IslandView(context: Context, private val onTouch: (MotionEvent) -> Boolean
         if (m.durationMs > 0) {
             val pos = m.currentPositionMs()
             val px = bl + (br - bl) * (pos.toFloat() / m.durationMs).coerceIn(0f, 1f)
-            c.drawRoundRect(bl, barY - 2 * dp, px, barY + 2 * dp, 2 * dp, 2 * dp, white)
+            accent.alpha = alpha
+            c.drawRoundRect(bl, barY - 2 * dp, px, barY + 2 * dp, 2 * dp, 2 * dp, accent)
             c.drawText(fmt(pos), bl, barY + 18 * dp, timePaint)
             val rem = "-" + fmt(m.durationMs - pos)
             c.drawText(rem, br - timePaint.measureText(rem), barY + 18 * dp, timePaint)
@@ -308,10 +456,16 @@ class IslandView(context: Context, private val onTouch: (MotionEvent) -> Boolean
         prevC.set(cx - gapX - hit, cy - hit, cx - gapX + hit, cy + hit)
         playC.set(cx - hit, cy - hit, cx + hit, cy + hit)
         nextC.set(cx + gapX - hit, cy - hit, cx + gapX + hit, cy + hit)
-        drawSkip(c, prevC.centerX(), cy, forward = false)
-        if (m.playing) drawPause(c, cx, cy) else drawPlay(c, cx, cy)
-        drawSkip(c, nextC.centerX(), cy, forward = true)
+        white.alpha = alpha
+        pressScaled(c, Hit.PREV, prevC.centerX(), cy) { drawSkip(c, prevC.centerX(), cy, forward = false) }
+        pressScaled(c, Hit.PLAY_PAUSE, cx, cy) { if (m.playing) drawPause(c, cx, cy) else drawPlay(c, cx, cy) }
+        pressScaled(c, Hit.NEXT, nextC.centerX(), cy) { drawSkip(c, nextC.centerX(), cy, forward = true) }
         if (m.playing) postInvalidateDelayed(500) // progress ticks while the card is open
+    }
+
+    private inline fun pressScaled(c: Canvas, hit: Hit, cx: Float, cy: Float, draw: () -> Unit) {
+        if (pressedHit != hit) { draw(); return }
+        val s = c.save(); c.scale(Motion.PRESS_SCALE, Motion.PRESS_SCALE, cx, cy); draw(); c.restoreToCount(s)
     }
 
     private fun drawPlaceholder(c: Canvas, a: Float) {

@@ -15,5 +15,10 @@ class IslandSettings(ctx: Context) {
         get() = runCatching { ChargingRing.valueOf(sp.getString("charging_ring", null) ?: "ALWAYS") }.getOrDefault(ChargingRing.ALWAYS)
         set(v) = sp.edit().putString("charging_ring", v.name).apply()
 
+    /** The Google-coloured "here I am" ring plays once, the first time the island starts. */
+    var haloIntroSeen: Boolean
+        get() = sp.getBoolean("halo_intro_seen", false)
+        set(v) = sp.edit().putBoolean("halo_intro_seen", v).apply()
+
     fun cycleChargingRing() { chargingRing = ChargingRing.values()[(chargingRing.ordinal + 1) % ChargingRing.values().size] }
 }
